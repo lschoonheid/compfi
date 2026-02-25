@@ -8,6 +8,7 @@ dependencies = [
     "matplotlib==3.10.8",
     "numpy==2.4.2",
     "pandas==3.0.1",
+    pandas_datareader==0.10.0",
     "tqdm==4.67.3",
     "numba==0.64.0",
     "skfolio==0.15.5",
