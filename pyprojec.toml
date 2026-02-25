@@ -12,7 +12,8 @@ dependencies = [
     "tqdm==4.67.3",
     "numba==0.64.0",
     "skfolio==0.15.5",
-    "argparse=1.4.0"
+    "argparse=1.4.0",
+    "yahooquery"
 ]
 
 [tool.setuptools.packages.find]
