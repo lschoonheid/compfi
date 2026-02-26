@@ -5,6 +5,8 @@ from pandas_datareader import data as pdr
 
 def download_prices_stooq(ticker: str, start_date: str, end_date: str) -> pd.DataFrame:
     """
+    @deprecated
+
     Download daily OHLCV from Stooq using pandas_datareader.
     For US stocks, Stooq often uses the format ’AAPL.US’.
     """

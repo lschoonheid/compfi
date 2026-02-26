@@ -1,11 +1,263 @@
+import os
 import argparse
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+from datetime import date as dt
+import matplotlib.pyplot as plt
+
+# Local imports
+from src.helpers import download_prices_yahoo, Prices
+
+# Defaults
+DEFAULT_TICKER = "AAPL"
+DEFAULT_START_DATE = "2010-01-01"
+DEFAULT_END_DATE = dt.today().strftime("%Y-%m-%d")
+DEFAULT_PLOT_DIR = "plots"
+
+LN_2 = np.log(2)
+SECONDS_IN_DAY = 24 * 60 * 60
 
 
-def main():
-    pass
+def log_returns(prices: Prices) -> npt.NDArray[np.float64]:
+    """
+    Calculate log returns from closing prices.
+
+    $\\log{\frac{S_{t_{k+1}}}{S_{t_k}}} \\approx \\frac{S_{t_{k+1}} - S_{t_k}}{S_{t_k}}$
+    """
+    values: npt.NDArray[np.float64] = prices.values.flatten()  # type: ignore
+    return np.diff(values) / values[:-1]
+
+
+def get_T(prices: Prices, times: None | Prices) -> int:
+    if times is None:
+        return len(prices)
+    # TODO: not entirely sure to count T[-1] - T[0] or len(T), now it is essentially equal to len(prices) = N
+    # return ((times.iloc[-1] - times.iloc[0]) / SECONDS_IN_DAY).value / 1000000000
+    return len(times)
+
+
+def get_dt(times: None | Prices) -> npt.NDArray[np.float64] | float:
+    if times is None:
+        return 1
+    # TODO: not sure to count weekends as dt =± 3 or keep dt = 1 for all days, even if no trading happens
+    return np.array((np.diff(np.array(times.values, dtype=np.float64))) / SECONDS_IN_DAY, dtype=np.float64)
+
+
+def mean_drift_estimator(prices: Prices, times: Prices) -> float:
+    N = len(prices)
+    dts = get_dt(times)
+    return np.sum(log_returns(prices) / dts) / N  # type: ignore
+
+
+def telescoping_estimator(prices: Prices, times: Prices | None = None) -> float:
+    """Assumes dt = T/N"""
+    T = get_T(prices, times)
+    s_f = prices.values[-1][0]
+    s_0 = prices.values[0][0]
+    return np.log(s_f / s_0) / T
+
+
+def mu_hat(prices: Prices, times: Prices | None = None) -> float:
+    """Uses the telescoping estimator if times are not provided, otherwise uses the mean drift estimator."""
+    if times is None:
+        return telescoping_estimator(prices)
+    return mean_drift_estimator(prices, times)
+
+
+def unbiased_realized_volatility_estimator(prices: Prices, times: Prices | None = None) -> float:
+    N = len(prices)
+    mu_hat_sq = mu_hat(prices, times=times) ** 2
+    # Number of days in the sample
+    T = get_T(prices, times)
+    dts = get_dt(times)
+
+    log_S_k_sq: npt.NDArray[np.float64] = log_returns(prices) ** 2
+    return (np.sum(log_S_k_sq / dts) - T * mu_hat_sq) / (N - 1)
+
+
+def sigma(prices: Prices) -> float:
+    return np.std(log_returns(prices))  # pyright: ignore[reportReturnType]
+
+
+def parkinson_estimator(high: Prices, low: Prices, times: Prices | None = None) -> float:
+    assert len(high) == len(low), "High and Low price series must be of the same length."
+    term = np.sum(np.log(high / low) ** 2)
+    return np.sqrt(term / (4 * LN_2))
+
+
+def garman_klass_estimator(
+    high: Prices, low: Prices, open: Prices, close: Prices, times: Prices | None = None
+) -> float:
+    T = get_T(high, times)
+
+    term1 = np.sum(np.log(high / low) ** 2) / (2 * T)
+    term2 = ((2 * LN_2 - 1) / T) * np.sum(np.log(close / open) ** 2)
+    return np.sqrt(term1 - term2)
+
+
+# def calc_yang_zhang_vol(high: Prices, low: Prices, open: Prices, close: Prices) -> float:
+#     n = len(high)
+#     c_prev = close.shift(1)
+#     s2_o = np.log(open / c_prev).var()
+#     s2_c = np.log(close / open).var()
+#     s2_rs = (
+#         np.log(high / open) * (np.log(high / open) - np.log(close / open))
+#         + np.log(low / open) * (np.log(low / open) - np.log(close / open))
+#     ).mean()
+
+#     k = 0.34 / (1.34 + (n + 1) / (n - 1))
+#     return np.sqrt(s2_o + k * s2_c + (1 - k) * s2_rs)
+
+
+def get_volatilities(data: pd.DataFrame):
+    # Extract the relevant columns
+    high: Prices = data["High"].astype(float)
+    low: Prices = data["Low"].astype(float)
+    opening: Prices = data["Open"].astype(float)
+    closing: Prices = data["Close"].astype(float)
+    times = pd.Series(data.index)
+
+    # Mean estimator
+    mu_hat_N_val = mu_hat(closing, times=times)
+    # Volatility estimator
+    sigma_classical = sigma(closing)
+    sigma_hat_sq_N = unbiased_realized_volatility_estimator(closing, times=times)
+    sigma_parkinson = parkinson_estimator(high, low, times=times)
+    sigma_garman_klass = garman_klass_estimator(high, low, opening, closing, times=times)
+    return pd.DataFrame(
+        {
+            "mu_hat": mu_hat_N_val,
+            "classical_vol": sigma_classical,
+            "unbiased_realized_vol_sq": sigma_hat_sq_N,
+            "parkinson_vol": sigma_parkinson,
+            "garman_klass_vol": sigma_garman_klass,
+        },
+        index=[data.index[-1]],
+    )
+
+
+def plot_ticker(
+    series: Prices, ticker: str, type: str, start_date: str, end_date: str, plot_dir: str, save=True
+) -> None:
+
+    # Init plot
+    fig, ax = plt.subplots(figsize=(12, 6))
+
+    # Plot
+    ax.plot(series, label=f"{type.capitalize()} Price", color="blue")
+    ax.set_xlim(series.index[0], series.index[-1])
+    ax.set_ylim(0, series.values.max() * 1.1)  # type: ignore
+    # Set labels
+    ax.set_title(f"{ticker} Historical {type.capitalize()} Prices", fontsize=14)
+    ax.set_xlabel("Date")
+    ax.set_ylabel("Price (USD)")
+    # Set style
+    ax.legend()
+    ax.grid()
+
+    if not save:
+        plt.show()
+        return
+
+    # Make dir
+    os.makedirs(plot_dir, exist_ok=True)
+    # Save
+    fig.savefig(f"{plot_dir}/{type.lower()}_price_{ticker}_{start_date}_{end_date}.png")
+
+
+def main(
+    ticker: str = DEFAULT_TICKER,
+    start_date: str = DEFAULT_START_DATE,
+    end_date: str = DEFAULT_END_DATE,
+    plot_dir: str = DEFAULT_PLOT_DIR,
+) -> None:
+    # Step 1, 2
+    data = download_prices_yahoo(ticker, start_date, end_date)
+
+    # Extract the relevant columns
+    high: Prices = data["High"].astype(float)
+    low: Prices = data["Low"].astype(float)
+    opening: Prices = data["Open"].astype(float)
+    closing: Prices = data["Close"].astype(float)
+
+    for type, series in zip(["high", "low", "opening", "closing"], [high, low, opening, closing]):
+        plot_ticker(series, ticker, type, start_date, end_date, plot_dir, save=True)
+
+    # Step 3
+    print("Volatilities for the entire sample: \n", get_volatilities(data))
+
+    window = 30
+    t_f = data.index[-1]
+    results = []
+    for date in data[data.index < t_f - pd.Timedelta(days=window)].index:
+        # TODO: not sure to interpret the window as 30 calendar days or 30 trading days; here I assume the former, but it would be easy to change to the latter by using data.iloc[i : i + window] instead of data.loc[date : date + pd.Timedelta(days=window)]
+        data_window = data.loc[date : date + pd.Timedelta(days=window)]
+        results.append(get_volatilities(data_window))
+    rolling_volatilities = pd.concat(results)
+
+    fig, ax = plt.subplots(figsize=(12, 6), dpi=300)
+    ax.plot(
+        rolling_volatilities.index,
+        rolling_volatilities["classical_vol"],
+        label="Classical Volatility",
+        color="blue",
+        alpha=0.5,
+    )
+    ax.plot(
+        rolling_volatilities.index,
+        rolling_volatilities["parkinson_vol"],
+        label="Parkinson Volatility",
+        color="orange",
+        alpha=0.5,
+    )
+    ax.plot(
+        rolling_volatilities.index,
+        rolling_volatilities["garman_klass_vol"],
+        label="Garman-Klass Volatility",
+        color="green",
+        alpha=0.5,
+    )
+    ax.plot(
+        rolling_volatilities.index,
+        np.sqrt(rolling_volatilities["unbiased_realized_vol_sq"]),
+        label="Unbiased Realized Volatility",
+        color="red",
+        alpha=0.5,
+    )
+    ax.set_title(f"{ticker} Rolling Volatility Estimates (Window = {window} days)", fontsize=14)
+    ax.set_xlim(rolling_volatilities.index[0], rolling_volatilities.index[-1])
+    ax.set_xlabel("Date")
+    ax.set_ylabel("Volatility")
+    ax.legend()
+    ax.grid()
+    fig.savefig(f"{plot_dir}/rolling_volatility_{ticker}_{start_date}_{end_date}.png")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Assignment 1.1")
-    # parser.add_argument("--name", type=str, help="Your name")
+    parser.add_argument(
+        "--ticker", type=str, help=f"Stock ticker symbol (e.g., {DEFAULT_TICKER})", default=DEFAULT_TICKER
+    )
+    parser.add_argument(
+        "--start-date",
+        type=str,
+        help=f"Start date in YYYY-MM-DD format (default: {DEFAULT_START_DATE})",
+        default=DEFAULT_START_DATE,
+    )
+    parser.add_argument(
+        "--end-date",
+        type=str,
+        help=f"End date in YYYY-MM-DD format (default: {DEFAULT_END_DATE})",
+        default=DEFAULT_END_DATE,
+    )
+    parser.add_argument(
+        "--plot-dir",
+        type=str,
+        help=f"Directory to save plots (default: {DEFAULT_PLOT_DIR})",
+        default=DEFAULT_PLOT_DIR,
+    )
+
     args = parser.parse_args()
+
+    main(**vars(args))

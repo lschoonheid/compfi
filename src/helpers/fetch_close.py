@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import datetime
 import math
-from pandas_datareader import data as pdr
+import yfinance as yf
 
 
 def fetch_spx_close(start_date, end_date):
@@ -15,20 +15,13 @@ def fetch_spx_close(start_date, end_date):
     start = pd.to_datetime(start_date)
     end = pd.to_datetime(end_date)
 
-    # Try FRED first
     try:
-        df = pdr.DataReader("SP500", "fred", start, end)
-        df = df.rename(columns={"SP500": "Close"}).dropna()
+        df: pd.DataFrame = yf.download("^GSPC", start=start, end=end)  # pyright: ignore[reportAssignmentType]
+        df = df.rename(columns={"Adj Close": "Close"}).dropna()
         df.index = pd.to_datetime(df.index)
-        return df
+        return df[["Close"]].dropna()
     except Exception:
-        pass
-
-    # Fallback: Stooq
-    df = pdr.DataReader("ˆSPX", "stooq", start, end)
-    df = df.sort_index()
-    df.index = pd.to_datetime(df.index)
-    return df[["Close"]].dropna()
+        raise ValueError("No SPX data found")
 
 
 def fetch_vix_close(start_date, end_date):
@@ -43,25 +36,12 @@ def fetch_vix_close(start_date, end_date):
 
     # Try FRED first
     try:
-        df = pdr.DataReader("VIXCLS", "fred", start, end)
+        df: pd.DataFrame = yf.download("^VIX", start=start, end=end)  # pyright: ignore[reportAssignmentType]
         df = df.rename(columns={"VIXCLS": "Close"}).dropna()
         df.index = pd.to_datetime(df.index)
         return df
     except Exception:
-        pass
-
-    # Fallback: Stooq (try common symbols)
-    for sym in ["VI.F", "vi.f", "ˆVIX", "ˆvix"]:
-        try:
-            df = pdr.DataReader(sym, "stooq", start, end)
-            df = df.sort_index()
-            df.index = pd.to_datetime(df.index)
-            if "Close" in df.columns and not df.empty:
-                return df[["Close"]].dropna()
-        except Exception:
-            continue
-
-    raise ValueError("No VIX data found from FRED or Stooq.")
+        raise ValueError("No VIX data found")
 
 
 if __name__ == "__main__":

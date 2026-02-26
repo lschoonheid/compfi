@@ -8,13 +8,14 @@ dependencies = [
     "setuptools==82.0.0",
     "matplotlib==3.10.8",
     "numpy==2.4.2",
-    "pandas==2.3.3",
+    "pandas=="3.0.1,
     pandas_datareader==0.10.0",
     "tqdm==4.67.3",
     "numba==0.64.0",
     "skfolio==0.15.5",
     "argparse=1.4.0",
-    "yahooquery"
+    "yahooquery=2.4.1",
+    "yfinance=1.2.0"
 ]
 
 [tool.setuptools.packages.find]
