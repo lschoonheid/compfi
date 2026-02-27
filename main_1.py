@@ -29,19 +29,22 @@ def log_returns(prices: Prices) -> npt.NDArray[np.float64]:
     return np.diff(values) / values[:-1]
 
 
-def get_T(prices: Prices, times: None | Prices) -> int:
+def get_T(prices: Prices, times: None | Prices, include_non_trading_days: bool = False) -> int:
+    """Return number of days in the sample."""
     if times is None:
         return len(prices)
-    # TODO: not entirely sure to count T[-1] - T[0] or len(T), now it is essentially equal to len(prices) = N
-    # return ((times.iloc[-1] - times.iloc[0]) / SECONDS_IN_DAY).value / 1000000000
+    if include_non_trading_days:
+        return ((times.iloc[-1] - times.iloc[0]) / SECONDS_IN_DAY).value / 1000000000  # type: ignore
     return len(times)
 
 
-def get_dt(times: None | Prices) -> npt.NDArray[np.float64] | float:
+def get_dt(times: None | Prices, include_non_trading_days: bool = False) -> npt.NDArray[np.float64] | float:
     if times is None:
         return 1
     # TODO: not sure to count weekends as dt =± 3 or keep dt = 1 for all days, even if no trading happens
-    return np.array((np.diff(np.array(times.values, dtype=np.float64))) / SECONDS_IN_DAY, dtype=np.float64)
+    if include_non_trading_days:
+        return np.array((np.diff(np.array(times.values, dtype=np.float64))) / SECONDS_IN_DAY, dtype=np.float64)
+    return 1
 
 
 def mean_drift_estimator(prices: Prices, times: Prices) -> float:
@@ -81,9 +84,11 @@ def sigma(prices: Prices) -> float:
 
 
 def parkinson_estimator(high: Prices, low: Prices, times: Prices | None = None) -> float:
+    """Normalizes by T"""
     assert len(high) == len(low), "High and Low price series must be of the same length."
+    T = get_T(high, times)
     term = np.sum(np.log(high / low) ** 2)
-    return np.sqrt(term / (4 * LN_2))
+    return np.sqrt(term / (4 * LN_2 * T))
 
 
 def garman_klass_estimator(
@@ -189,44 +194,44 @@ def main(
 
     window = 30
     t_f = data.index[-1]
-    results = []
+    volatilities_rolling_30 = []
     for date in data[data.index < t_f - pd.Timedelta(days=window)].index:
         # TODO: not sure to interpret the window as 30 calendar days or 30 trading days; here I assume the former, but it would be easy to change to the latter by using data.iloc[i : i + window] instead of data.loc[date : date + pd.Timedelta(days=window)]
         data_window = data.loc[date : date + pd.Timedelta(days=window)]
-        results.append(get_volatilities(data_window))
-    rolling_volatilities = pd.concat(results)
+        volatilities_rolling_30.append(get_volatilities(data_window))
+    volatilities_rolling_30_df = pd.concat(volatilities_rolling_30)
 
     fig, ax = plt.subplots(figsize=(12, 6), dpi=300)
     ax.plot(
-        rolling_volatilities.index,
-        rolling_volatilities["classical_vol"],
+        volatilities_rolling_30_df.index,
+        volatilities_rolling_30_df["classical_vol"],
         label="Classical Volatility",
         color="blue",
         alpha=0.5,
     )
     ax.plot(
-        rolling_volatilities.index,
-        rolling_volatilities["parkinson_vol"],
+        volatilities_rolling_30_df.index,
+        volatilities_rolling_30_df["parkinson_vol"],
         label="Parkinson Volatility",
         color="orange",
         alpha=0.5,
     )
     ax.plot(
-        rolling_volatilities.index,
-        rolling_volatilities["garman_klass_vol"],
+        volatilities_rolling_30_df.index,
+        volatilities_rolling_30_df["garman_klass_vol"],
         label="Garman-Klass Volatility",
         color="green",
         alpha=0.5,
     )
     ax.plot(
-        rolling_volatilities.index,
-        np.sqrt(rolling_volatilities["unbiased_realized_vol_sq"]),
+        volatilities_rolling_30_df.index,
+        np.sqrt(volatilities_rolling_30_df["unbiased_realized_vol_sq"]),
         label="Unbiased Realized Volatility",
         color="red",
         alpha=0.5,
     )
     ax.set_title(f"{ticker} Rolling Volatility Estimates (Window = {window} days)", fontsize=14)
-    ax.set_xlim(rolling_volatilities.index[0], rolling_volatilities.index[-1])
+    ax.set_xlim(volatilities_rolling_30_df.index[0], volatilities_rolling_30_df.index[-1])
     ax.set_xlabel("Date")
     ax.set_ylabel("Volatility")
     ax.legend()
