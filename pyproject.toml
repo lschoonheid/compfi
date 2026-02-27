@@ -1,0 +1,24 @@
+[project]
+name = "compfi"
+version = "0.1.0"
+description = "Computational Finance"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "setuptools==82.0.0",
+    "matplotlib==3.10.0",
+    "numpy==2.2.0",
+    "pandas==3.0.1",
+    "pandas_datareader==0.10.0",
+    "tqdm==4.67.1",
+    "numba==0.61.0",
+    "skfolio==0.7.0",
+    "argparse==1.4.0",
+    "yahooquery==2.3.1",
+    "yfinance==0.2.54",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src/helpers*", "*"]
+namespaces = false
