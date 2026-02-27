@@ -17,6 +17,8 @@ DEFAULT_TICKER = "AAPL"
 DEFAULT_START_DATE = "2010-01-01"
 DEFAULT_END_DATE = dt.today().strftime("%Y-%m-%d")
 DEFAULT_PLOT_DIR = "plots"
+DEFAULT_VRP_ESTIMATOR = "classical_vol"
+
 
 LN_2 = np.log(2)
 SECONDS_IN_DAY = 24 * 60 * 60
@@ -29,7 +31,7 @@ def log_returns(prices: Prices) -> npt.NDArray[np.float64]:
     $\\log{\frac{S_{t_{k+1}}}{S_{t_k}}} \\approx \\frac{S_{t_{k+1}} - S_{t_k}}{S_{t_k}}$
     """
     values: npt.NDArray[np.float64] = prices.values.flatten()  # type: ignore
-    return np.diff(values) / values[:-1]
+    return np.log(values[1:] / values[:-1])  # type: ignore
 
 
 def get_T(prices: Prices, times: None | Prices, include_non_trading_days: bool = False) -> int:
@@ -208,8 +210,7 @@ def main(
     combined = pd.concat([volatilities_rolling_30_df, implied_vol], axis=1, join="inner")
     combined["implied_vol_daily"] = combined[ticker] / np.sqrt(252)
 
-    VRP_ESTIMATOR = "classical_vol"  # Change this to the desired estimator for VRP calculation
-    combined["VRP"] = combined["implied_vol_daily"] - combined[VRP_ESTIMATOR]
+    combined["VRP"] = combined["implied_vol_daily"] - combined[DEFAULT_VRP_ESTIMATOR]
 
 
 
