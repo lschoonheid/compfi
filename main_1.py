@@ -3,14 +3,17 @@ import argparse
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+import datetime
 from datetime import date as dt
 import matplotlib.pyplot as plt
 from tqdm import tqdm
+import math
 
 from skfolio.datasets import load_sp500_implied_vol_dataset
 
 # Local imports
-from src.helpers import download_prices_yahoo, Prices
+from src.helpers import download_prices_yahoo, fetch_spx_close, fetch_vix_close, Prices
+
 
 # Defaults
 DEFAULT_TICKER = "AAPL"
@@ -37,7 +40,7 @@ def log_returns(prices: Prices) -> npt.NDArray[np.float64]:
 def get_T(prices: Prices, times: None | Prices, include_non_trading_days: bool = False) -> int:
     """Return number of days in the sample."""
     if times is None:
-        return len(prices)
+        return len(prices) -1
     if include_non_trading_days:
         return ((times.iloc[-1] - times.iloc[0]) / SECONDS_IN_DAY).value / 1000000000  # type: ignore
     return len(times)
@@ -205,13 +208,103 @@ def main(
 
     volatilities_rolling_30_df = pd.concat(volatilities_rolling_30)
 
-    # Step 4: Realized vs Implied Volatility
+    # Realized vs Implied Volatility
     implied_vol = load_sp500_implied_vol_dataset()
     combined = pd.concat([volatilities_rolling_30_df, implied_vol], axis=1, join="inner")
     combined["implied_vol_daily"] = combined[ticker] / np.sqrt(252)
 
     combined["VRP"] = combined["implied_vol_daily"] - combined[DEFAULT_VRP_ESTIMATOR]
+    
+    
+    # Step 4
+    today = pd.to_datetime("2025-03-05")  # Keep this fixed in your implementation
+    end_date = today
+    start_date = end_date - datetime.timedelta(days=365)
 
+    spx_data = fetch_spx_close(start_date, end_date)
+    if spx_data.empty:
+        raise ValueError("No SPX data found from FRED/Stooq for this window.")
+
+    lastBusDay = spx_data.index[-1]
+    S0 = float(spx_data["Close"].iloc[-1])  # spot/closing price
+
+    vix_data = fetch_vix_close(lastBusDay, lastBusDay + datetime.timedelta(days=30))
+    if vix_data.empty:
+        raise ValueError("No VIX data found from FRED/Stooq for this window.")
+
+    vix_market = float(vix_data["Close"].iloc[0])
+
+    # Fixed inputs (keep these fixed in your implementation)
+    T = 30 / 365.0
+    r = 0.02
+    F0 = S0 * math.exp(r * T)  # forward approximation
+    
+    print("Last Bus Day:", lastBusDay)
+    print("S0:", S0)
+    print("VIX market close:", vix_market)
+    print("F0:", F0)
+    
+    #Load puts CSVs from data folder
+    puts  = pd.read_csv("data/Put_option_data_2025-04-03_final.csv")
+    calls = pd.read_csv("data/Call_option_data_2025-04-03_final.csv")
+    
+    puts_otm  = puts[puts["strike"] < F0].copy()
+    calls_otm = calls[calls["strike"] > F0].copy()
+
+    puts_otm["mid"]  = (puts_otm["bid"]  + puts_otm["ask"])  / 2
+    calls_otm["mid"] = (calls_otm["bid"] + calls_otm["ask"]) / 2
+
+    # VIX estimator (eq. 18)
+    # Drop zero-bid options (illiquid / unreliable)
+    puts_otm  = puts_otm[puts_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
+    calls_otm = calls_otm[calls_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
+
+    K_p = puts_otm["strike"].values
+    P   = puts_otm["mid"].values
+
+    K_c = calls_otm["strike"].values
+    C   = calls_otm["mid"].values
+
+    # Puts sum: Σ P_i * (1/K_i - 1/K_{i+1}),  i = 0..n_p-2
+    puts_sum = float(np.sum(P[:-1] * (1.0 / K_p[:-1] - 1.0 / K_p[1:])))
+
+    # Calls sum: Σ C_i * (1/K_{i-1} - 1/K_i),  i = 0..n_c-1
+    # K_{i-1} for the first call term is the last put strike (boundary)
+    K_c_prev = np.concatenate([[K_p[-1]], K_c[:-1]])
+    calls_sum = float(np.sum(C * (1.0 / K_c_prev - 1.0 / K_c)))
+
+    VIX2_hat = (2.0 * math.exp(r * T) / T) * (puts_sum + calls_sum)
+    VIX_hat  = 100.0 * math.sqrt(VIX2_hat)
+
+    print(f"\n--- Step 5: VIX Estimator ---")
+    print(f"VIX estimated : {VIX_hat:.4f}")
+    print(f"VIX market    : {vix_market:.4f}")
+    print(f"Difference    : {abs(VIX_hat - vix_market):.4f}")
+    
+    
+    
+    fig_vix, ax_vix = plt.subplots(figsize=(6, 5))
+    bars = ax_vix.bar(
+    ["VIX Estimated", "VIX Market"],
+    [VIX_hat, vix_market],
+    color=["steelblue", "darkorange"],
+    width=0.4
+)
+    for bar, val in zip(bars, [VIX_hat, vix_market]):
+        ax_vix.text(
+        bar.get_x() + bar.get_width() / 2,
+        bar.get_height() + 0.2,
+        f"{val:.2f}",
+        ha="center", va="bottom", fontsize=12
+    )
+    ax_vix.set_title(f"VIX Estimated vs Market (2025-03-05)", fontsize=13)
+    ax_vix.set_ylabel("VIX")
+    ax_vix.set_ylim(0, max(VIX_hat, vix_market) * 1.2)
+    ax_vix.grid(axis="y", alpha=0.3)
+    os.makedirs(plot_dir, exist_ok=True)
+    fig_vix.savefig(f"{plot_dir}/vix_estimated_vs_market.png")
+    plt.close(fig_vix)
+    print(f"VIX plot saved.")   
 
 
     ax_vol: plt.Axes
