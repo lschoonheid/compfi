@@ -5,6 +5,7 @@ import numpy.typing as npt
 import pandas as pd
 from datetime import date as dt
 import matplotlib.pyplot as plt
+from tqdm import tqdm
 
 # Local imports
 from src.helpers import download_prices_yahoo, Prices
@@ -195,7 +196,7 @@ def main(
     window = 30
     t_f = data.index[-1]
     volatilities_rolling_30 = []
-    for date in data[data.index < t_f - pd.Timedelta(days=window)].index:
+    for date in tqdm(data[data.index < t_f - pd.Timedelta(days=window)].index, desc="Calculating rolling volatilities"):
         # TODO: not sure to interpret the window as 30 calendar days or 30 trading days; here I assume the former, but it would be easy to change to the latter by using data.iloc[i : i + window] instead of data.loc[date : date + pd.Timedelta(days=window)]
         data_window = data.loc[date : date + pd.Timedelta(days=window)]
         volatilities_rolling_30.append(get_volatilities(data_window))
