@@ -7,6 +7,8 @@ from datetime import date as dt
 import matplotlib.pyplot as plt
 from tqdm import tqdm
 
+from skfolio.datasets import load_sp500_implied_vol_dataset
+
 # Local imports
 from src.helpers import download_prices_yahoo, Prices
 
@@ -194,14 +196,22 @@ def main(
     print("Volatilities for the entire sample: \n", get_volatilities(data))
 
     window = 30
-    t_f = data.index[-1]
     volatilities_rolling_30 = []
-    for date in tqdm(data[data.index < t_f - pd.Timedelta(days=window)].index, desc="Calculating rolling volatilities"):
-        # TODO: not sure to interpret the window as 30 calendar days or 30 trading days; here I assume the former, but it would be easy to change to the latter by using data.iloc[i : i + window] instead of data.loc[date : date + pd.Timedelta(days=window)]
-        data_window = data.loc[date : date + pd.Timedelta(days=window)]
+    for i in tqdm(range(len(data) - window), desc="Calculating rolling volatilities"):
+        data_window = data.iloc[i : i + window]
         volatilities_rolling_30.append(get_volatilities(data_window))
 
     volatilities_rolling_30_df = pd.concat(volatilities_rolling_30)
+
+    # Step 4: Realized vs Implied Volatility
+    implied_vol = load_sp500_implied_vol_dataset()
+    combined = pd.concat([volatilities_rolling_30_df, implied_vol], axis=1, join="inner")
+    combined["implied_vol_daily"] = combined[ticker] / np.sqrt(252)
+
+    VRP_ESTIMATOR = "classical_vol"  # Change this to the desired estimator for VRP calculation
+    combined["VRP"] = combined["implied_vol_daily"] - combined[VRP_ESTIMATOR]
+
+
 
     ax_vol: plt.Axes
     ax_drift: plt.Axes
@@ -259,6 +269,31 @@ def main(
     ax_drift.grid()
     fig.savefig(f"{plot_dir}/rolling_volatility_{ticker}_{start_date}_{end_date}.png")
 
+    # Plot realized vs implied volatility (daily)
+    fig_impl, (ax_impl, ax_vrp) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
+    
+    ax_impl.plot(combined.index, combined["classical_vol"], label="Realized Vol - Classical", alpha=0.7)
+    ax_impl.plot(combined.index, combined["parkinson_vol"], label="Realized Vol - Parkinson", alpha=0.7)
+    ax_impl.plot(combined.index, combined["garman_klass_vol"], label="Realized Vol - Garman-Klass", alpha=0.7)
+    ax_impl.plot(combined.index, combined["implied_vol_daily"], label=f"Implied Vol - {ticker} (daily)", alpha=0.7, linestyle="-", color="black")
+    ax_impl.set_title(f"{ticker} Realized vs Implied Volatility (daily)", fontsize=14)
+    ax_impl.set_xlabel("Date")
+    ax_impl.set_ylabel("Volatility (daily)")
+    ax_impl.legend()
+    ax_impl.grid()
+
+    # Plot VRP
+    vrp = combined["VRP"]
+    ax_vrp.plot(combined.index, vrp, label=f"VRP - {ticker}", color="black", linewidth=0.8, alpha=0.9)
+    ax_vrp.fill_between(combined.index, vrp, 0, where=(vrp >= 0), color="green", alpha=0.3, label="VRP > 0 (implied > realized)")
+    ax_vrp.fill_between(combined.index, vrp, 0, where=(vrp < 0),  color="red",   alpha=0.3, label="VRP < 0 (realized > implied)")
+    ax_vrp.axhline(0, color="gray", linestyle="--", linewidth=0.8)
+    ax_vrp.set_title(f"{ticker} Volatility Risk Premium (VRP)", fontsize=14)
+    ax_vrp.set_xlabel("Date")
+    ax_vrp.set_ylabel("VRP (daily)")
+    ax_vrp.legend()
+    ax_vrp.grid()
+    fig_impl.savefig(f"{plot_dir}/vrp_{ticker}_{start_date}_{end_date}.png")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Assignment 1.1")
