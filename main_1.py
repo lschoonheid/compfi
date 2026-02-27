@@ -199,43 +199,63 @@ def main(
         # TODO: not sure to interpret the window as 30 calendar days or 30 trading days; here I assume the former, but it would be easy to change to the latter by using data.iloc[i : i + window] instead of data.loc[date : date + pd.Timedelta(days=window)]
         data_window = data.loc[date : date + pd.Timedelta(days=window)]
         volatilities_rolling_30.append(get_volatilities(data_window))
+
     volatilities_rolling_30_df = pd.concat(volatilities_rolling_30)
 
-    fig, ax = plt.subplots(figsize=(12, 6), dpi=300)
-    ax.plot(
+    ax_vol: plt.Axes
+    ax_drift: plt.Axes
+    fig, (ax_vol, ax_drift) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
+
+    # Plot volatilities
+    ax_vol.plot(
         volatilities_rolling_30_df.index,
         volatilities_rolling_30_df["classical_vol"],
         label="Classical Volatility",
         color="blue",
         alpha=0.5,
     )
-    ax.plot(
+    ax_vol.plot(
         volatilities_rolling_30_df.index,
         volatilities_rolling_30_df["parkinson_vol"],
         label="Parkinson Volatility",
         color="orange",
         alpha=0.5,
     )
-    ax.plot(
+    ax_vol.plot(
         volatilities_rolling_30_df.index,
         volatilities_rolling_30_df["garman_klass_vol"],
         label="Garman-Klass Volatility",
         color="green",
         alpha=0.5,
     )
-    ax.plot(
+    ax_vol.plot(
         volatilities_rolling_30_df.index,
         np.sqrt(volatilities_rolling_30_df["unbiased_realized_vol_sq"]),
         label="Unbiased Realized Volatility",
         color="red",
         alpha=0.5,
     )
-    ax.set_title(f"{ticker} Rolling Volatility Estimates (Window = {window} days)", fontsize=14)
-    ax.set_xlim(volatilities_rolling_30_df.index[0], volatilities_rolling_30_df.index[-1])
-    ax.set_xlabel("Date")
-    ax.set_ylabel("Volatility")
-    ax.legend()
-    ax.grid()
+    ax_vol.set_title(f"{ticker} Rolling Volatility Estimates (Window = {window} days)", fontsize=14)
+    ax_vol.set_xlim(volatilities_rolling_30_df.index[0], volatilities_rolling_30_df.index[-1])
+    ax_vol.set_xlabel("Date")
+    ax_vol.set_ylabel("Volatility")
+    ax_vol.legend()
+    ax_vol.grid()
+
+    # Plot drift
+    ax_drift.plot(
+        volatilities_rolling_30_df.index,
+        volatilities_rolling_30_df["mu_hat"],
+        label="Drift Estimate (mu_hat)",
+        color="purple",
+        alpha=0.5,
+    )
+    ax_drift.set_title(f"{ticker} Rolling Drift Estimates (Window = {window} days)", fontsize=14)
+    ax_drift.set_xlim(volatilities_rolling_30_df.index[0], volatilities_rolling_30_df.index[-1])
+    ax_drift.set_xlabel("Date")
+    ax_drift.set_ylabel("Drift")
+    ax_drift.legend()
+    ax_drift.grid()
     fig.savefig(f"{plot_dir}/rolling_volatility_{ticker}_{start_date}_{end_date}.png")
 
 
