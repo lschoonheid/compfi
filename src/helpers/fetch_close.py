@@ -17,7 +17,10 @@ def fetch_spx_close(start_date, end_date):
 
     try:
         df: pd.DataFrame = yf.download("^GSPC", start=start, end=end)  # pyright: ignore[reportAssignmentType]
-        df = df.rename(columns={"Adj Close": "Close"}).dropna()
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        if "Adj Close" in df.columns:
+            df = df.rename(columns={"Adj Close": "Close"})
         df.index = pd.to_datetime(df.index)
         return df[["Close"]].dropna()
     except Exception:
@@ -37,9 +40,12 @@ def fetch_vix_close(start_date, end_date):
     # Try FRED first
     try:
         df: pd.DataFrame = yf.download("^VIX", start=start, end=end)  # pyright: ignore[reportAssignmentType]
-        df = df.rename(columns={"VIXCLS": "Close"}).dropna()
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        if "Adj Close" in df.columns and "Close" not in df.columns:
+            df = df.rename(columns={"Adj Close": "Close"})
         df.index = pd.to_datetime(df.index)
-        return df
+        return df[["Close"]].dropna()
     except Exception:
         raise ValueError("No VIX data found")
 

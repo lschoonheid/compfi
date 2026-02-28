@@ -177,6 +177,60 @@ def plot_ticker(
     os.makedirs(plot_dir, exist_ok=True)
     # Save
     fig.savefig(f"{plot_dir}/{type.lower()}_price_{ticker}_{start_date}_{end_date}.png")
+    
+def load_spx_vix_data(fixed_date: str = "2025-03-05") -> tuple[float, float, float, float, float]:
+    """
+    Returns S0, F0, vix_market, r, T for the given fixed date.
+    """
+    spx_end   = pd.to_datetime(fixed_date)
+    spx_start = spx_end - datetime.timedelta(days=365)
+
+    spx_data   = fetch_spx_close(spx_start, spx_end)
+    lastBusDay = spx_data.index[-1]
+    S0         = float(spx_data["Close"].values[-1])
+
+    vix_data   = fetch_vix_close(lastBusDay, lastBusDay + datetime.timedelta(days=30))
+    vix_market = float(vix_data["Close"].values[0])
+
+    T  = 30 / 365.0
+    r  = 0.02
+    F0 = S0 * math.exp(r * T)
+
+    return S0, F0, vix_market, r, T
+
+def load_options(puts_path: str, calls_path: str, F0: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Load puts and calls CSVs, filter OTM, compute midquote, drop illiquid.
+    """
+    puts  = pd.read_csv(puts_path)
+    calls = pd.read_csv(calls_path)
+
+    puts_otm  = puts[puts["strike"] < F0].copy()
+    calls_otm = calls[calls["strike"] > F0].copy()
+
+    puts_otm["mid"]  = (puts_otm["bid"] + puts_otm["ask"]) / 2
+    calls_otm["mid"] = (calls_otm["bid"] + calls_otm["ask"]) / 2
+
+    puts_otm  = puts_otm[puts_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
+    calls_otm = calls_otm[calls_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
+
+    return puts_otm, calls_otm
+
+def estimate_vix(puts_otm: pd.DataFrame, calls_otm: pd.DataFrame, r: float, T: float) -> float:
+    """
+    Compute VIX estimate from OTM puts and calls using eq. 18.
+    """
+    K_p = puts_otm["strike"].values
+    P   = puts_otm["mid"].values
+    K_c = calls_otm["strike"].values
+    C   = calls_otm["mid"].values
+
+    puts_sum  = float(np.sum(P[:-1] * (1.0/K_p[:-1] - 1.0/K_p[1:])))
+    K_c_prev  = np.concatenate([[K_p[-1]], K_c[:-1]])
+    calls_sum = float(np.sum(C * (1.0/K_c_prev - 1.0/K_c)))
+
+    VIX2_hat = (2.0 * math.exp(r * T) / T) * (puts_sum + calls_sum)
+    return 100.0 * math.sqrt(VIX2_hat)
 
 
 def main(
@@ -188,207 +242,137 @@ def main(
     # Step 1, 2
     data = download_prices_yahoo(ticker, start_date, end_date)
 
-    # Extract the relevant columns
-    high: Prices = data["High"].astype(float)
-    low: Prices = data["Low"].astype(float)
-    opening: Prices = data["Open"].astype(float)
-    closing: Prices = data["Close"].astype(float)
+    for price_type, series in zip(
+        ["high", "low", "opening", "closing"],
+        [data["High"], data["Low"], data["Open"], data["Close"]],
+    ):
+        plot_ticker(series.astype(float), ticker, price_type, start_date, end_date, plot_dir)
 
-    for type, series in zip(["high", "low", "opening", "closing"], [high, low, opening, closing]):
-        plot_ticker(series, ticker, type, start_date, end_date, plot_dir, save=True)
+    # Step 3 — full sample estimators
+    print("Volatilities for the entire sample:\n", get_volatilities(data))
 
-    # Step 3
-    print("Volatilities for the entire sample: \n", get_volatilities(data))
-
+    # Step 3 — rolling 30-day window
     window = 30
     volatilities_rolling_30 = []
     for i in tqdm(range(len(data) - window), desc="Calculating rolling volatilities"):
-        data_window = data.iloc[i : i + window]
-        volatilities_rolling_30.append(get_volatilities(data_window))
-
+        volatilities_rolling_30.append(get_volatilities(data.iloc[i : i + window]))
     volatilities_rolling_30_df = pd.concat(volatilities_rolling_30)
 
-    # Realized vs Implied Volatility
+    # Step 3 — realized vs implied volatility
     implied_vol = load_sp500_implied_vol_dataset()
     combined = pd.concat([volatilities_rolling_30_df, implied_vol], axis=1, join="inner")
     combined["implied_vol_daily"] = combined[ticker] / np.sqrt(252)
-
     combined["VRP"] = combined["implied_vol_daily"] - combined[DEFAULT_VRP_ESTIMATOR]
-    
-    
-    # Step 4
-    today = pd.to_datetime("2025-03-05")  # Keep this fixed in your implementation
-    end_date = today
-    start_date = end_date - datetime.timedelta(days=365)
 
-    spx_data = fetch_spx_close(start_date, end_date)
-    if spx_data.empty:
-        raise ValueError("No SPX data found from FRED/Stooq for this window.")
+    # Step 4 — load SPX, VIX market data and option chains
+    S0, F0, vix_market, r, T = load_spx_vix_data()
+    puts_otm, calls_otm = load_options(
+        puts_path="data/Put_option_data_2025-04-03_final.csv",
+        calls_path="data/Call_option_data_2025-04-03_final.csv",
+        F0=F0,
+    )
 
-    lastBusDay = spx_data.index[-1]
-    S0 = float(spx_data["Close"].iloc[-1])  # spot/closing price
-
-    vix_data = fetch_vix_close(lastBusDay, lastBusDay + datetime.timedelta(days=30))
-    if vix_data.empty:
-        raise ValueError("No VIX data found from FRED/Stooq for this window.")
-
-    vix_market = float(vix_data["Close"].iloc[0])
-
-    # Fixed inputs (keep these fixed in your implementation)
-    T = 30 / 365.0
-    r = 0.02
-    F0 = S0 * math.exp(r * T)  # forward approximation
-    
-    print("Last Bus Day:", lastBusDay)
-    print("S0:", S0)
-    print("VIX market close:", vix_market)
-    print("F0:", F0)
-    
-    #Load puts CSVs from data folder
-    puts  = pd.read_csv("data/Put_option_data_2025-04-03_final.csv")
-    calls = pd.read_csv("data/Call_option_data_2025-04-03_final.csv")
-    
-    puts_otm  = puts[puts["strike"] < F0].copy()
-    calls_otm = calls[calls["strike"] > F0].copy()
-
-    puts_otm["mid"]  = (puts_otm["bid"]  + puts_otm["ask"])  / 2
-    calls_otm["mid"] = (calls_otm["bid"] + calls_otm["ask"]) / 2
-
-    # VIX estimator (eq. 18)
-    # Drop zero-bid options (illiquid / unreliable)
-    puts_otm  = puts_otm[puts_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
-    calls_otm = calls_otm[calls_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
-
-    K_p = puts_otm["strike"].values
-    P   = puts_otm["mid"].values
-
-    K_c = calls_otm["strike"].values
-    C   = calls_otm["mid"].values
-
-    # Puts sum: Σ P_i * (1/K_i - 1/K_{i+1}),  i = 0..n_p-2
-    puts_sum = float(np.sum(P[:-1] * (1.0 / K_p[:-1] - 1.0 / K_p[1:])))
-
-    # Calls sum: Σ C_i * (1/K_{i-1} - 1/K_i),  i = 0..n_c-1
-    # K_{i-1} for the first call term is the last put strike (boundary)
-    K_c_prev = np.concatenate([[K_p[-1]], K_c[:-1]])
-    calls_sum = float(np.sum(C * (1.0 / K_c_prev - 1.0 / K_c)))
-
-    VIX2_hat = (2.0 * math.exp(r * T) / T) * (puts_sum + calls_sum)
-    VIX_hat  = 100.0 * math.sqrt(VIX2_hat)
-
+    # Step 5 — VIX estimator
+    VIX_hat = estimate_vix(puts_otm, calls_otm, r, T)
     print(f"\n--- Step 5: VIX Estimator ---")
     print(f"VIX estimated : {VIX_hat:.4f}")
     print(f"VIX market    : {vix_market:.4f}")
     print(f"Difference    : {abs(VIX_hat - vix_market):.4f}")
-    
-    
-    
+
+    # Plot VIX estimated vs market
     fig_vix, ax_vix = plt.subplots(figsize=(6, 5))
     bars = ax_vix.bar(
-    ["VIX Estimated", "VIX Market"],
-    [VIX_hat, vix_market],
-    color=["steelblue", "darkorange"],
-    width=0.4
-)
+        ["VIX Estimated", "VIX Market"],
+        [VIX_hat, vix_market],
+        color=["steelblue", "darkorange"],
+        width=0.4,
+    )
     for bar, val in zip(bars, [VIX_hat, vix_market]):
         ax_vix.text(
-        bar.get_x() + bar.get_width() / 2,
-        bar.get_height() + 0.2,
-        f"{val:.2f}",
-        ha="center", va="bottom", fontsize=12
-    )
-    ax_vix.set_title(f"VIX Estimated vs Market (2025-03-05)", fontsize=13)
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + 0.2,
+            f"{val:.2f}",
+            ha="center", va="bottom", fontsize=12,
+        )
+    ax_vix.set_title("VIX Estimated vs Market (2025-03-05)", fontsize=13)
     ax_vix.set_ylabel("VIX")
     ax_vix.set_ylim(0, max(VIX_hat, vix_market) * 1.2)
     ax_vix.grid(axis="y", alpha=0.3)
     os.makedirs(plot_dir, exist_ok=True)
     fig_vix.savefig(f"{plot_dir}/vix_estimated_vs_market.png")
     plt.close(fig_vix)
-    print(f"VIX plot saved.")   
+    print("VIX plot saved.")
 
-
-    ax_vol: plt.Axes
-    ax_drift: plt.Axes
+    # Plot rolling volatility + drift
     fig, (ax_vol, ax_drift) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
 
-    # Plot volatilities
-    ax_vol.plot(
-        volatilities_rolling_30_df.index,
-        volatilities_rolling_30_df["classical_vol"],
-        label="Classical Volatility",
-        color="blue",
-        alpha=0.5,
-    )
-    ax_vol.plot(
-        volatilities_rolling_30_df.index,
-        volatilities_rolling_30_df["parkinson_vol"],
-        label="Parkinson Volatility",
-        color="orange",
-        alpha=0.5,
-    )
-    ax_vol.plot(
-        volatilities_rolling_30_df.index,
-        volatilities_rolling_30_df["garman_klass_vol"],
-        label="Garman-Klass Volatility",
-        color="green",
-        alpha=0.5,
-    )
-    ax_vol.plot(
-        volatilities_rolling_30_df.index,
-        np.sqrt(volatilities_rolling_30_df["unbiased_realized_vol_sq"]),
-        label="Unbiased Realized Volatility",
-        color="red",
-        alpha=0.5,
-    )
+    ax_vol.plot(volatilities_rolling_30_df.index, volatilities_rolling_30_df["classical_vol"],
+                label="Classical Volatility", color="blue", alpha=0.5)
+    ax_vol.plot(volatilities_rolling_30_df.index, volatilities_rolling_30_df["parkinson_vol"],
+                label="Parkinson Volatility", color="orange", alpha=0.5)
+    ax_vol.plot(volatilities_rolling_30_df.index, volatilities_rolling_30_df["garman_klass_vol"],
+                label="Garman-Klass Volatility", color="green", alpha=0.5)
+    ax_vol.plot(volatilities_rolling_30_df.index,
+                np.sqrt(volatilities_rolling_30_df["unbiased_realized_vol_sq"]),
+                label="Unbiased Realized Volatility", color="red", alpha=0.5)
     ax_vol.set_title(f"{ticker} Rolling Volatility Estimates (Window = {window} days)", fontsize=14)
     ax_vol.set_xlim(volatilities_rolling_30_df.index[0], volatilities_rolling_30_df.index[-1])
     ax_vol.set_xlabel("Date")
-    ax_vol.set_ylabel("Volatility")
+    ax_vol.set_ylabel("Volatility (daily)")
     ax_vol.legend()
     ax_vol.grid()
 
-    # Plot drift
-    ax_drift.plot(
-        volatilities_rolling_30_df.index,
-        volatilities_rolling_30_df["mu_hat"],
-        label="Drift Estimate (mu_hat)",
-        color="purple",
-        alpha=0.5,
-    )
+    ax_drift.plot(volatilities_rolling_30_df.index, volatilities_rolling_30_df["mu_hat"],
+                  label="Drift Estimate (mu_hat)", color="purple", alpha=0.5)
     ax_drift.set_title(f"{ticker} Rolling Drift Estimates (Window = {window} days)", fontsize=14)
     ax_drift.set_xlim(volatilities_rolling_30_df.index[0], volatilities_rolling_30_df.index[-1])
     ax_drift.set_xlabel("Date")
-    ax_drift.set_ylabel("Drift")
+    ax_drift.set_ylabel("Drift (daily)")
     ax_drift.legend()
     ax_drift.grid()
     fig.savefig(f"{plot_dir}/rolling_volatility_{ticker}_{start_date}_{end_date}.png")
+    plt.close(fig)
 
-    # Plot realized vs implied volatility (daily)
+    # Plot realized vs implied volatility + VRP
     fig_impl, (ax_impl, ax_vrp) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
-    
-    ax_impl.plot(combined.index, combined["classical_vol"], label="Realized Vol - Classical", alpha=0.7)
-    ax_impl.plot(combined.index, combined["parkinson_vol"], label="Realized Vol - Parkinson", alpha=0.7)
-    ax_impl.plot(combined.index, combined["garman_klass_vol"], label="Realized Vol - Garman-Klass", alpha=0.7)
-    ax_impl.plot(combined.index, combined["implied_vol_daily"], label=f"Implied Vol - {ticker} (daily)", alpha=0.7, linestyle="-", color="black")
+
+    ax_impl.plot(combined.index, combined["classical_vol"],
+                 label="Realized Vol - Classical", alpha=0.7)
+    ax_impl.plot(combined.index, combined["parkinson_vol"],
+                 label="Realized Vol - Parkinson", alpha=0.7)
+    ax_impl.plot(combined.index, np.sqrt(combined["unbiased_realized_vol_sq"]),
+                 label="Realized Vol - Unbiased", alpha=0.7, color="red")
+    ax_impl.plot(combined.index, combined["garman_klass_vol"],
+                 label="Realized Vol - Garman-Klass", alpha=0.7)
+    ax_impl.plot(combined.index, combined["implied_vol_daily"],
+                 label=f"Implied Vol - {ticker} (daily)", alpha=0.9,
+                 linestyle="--", color="black")
     ax_impl.set_title(f"{ticker} Realized vs Implied Volatility (daily)", fontsize=14)
     ax_impl.set_xlabel("Date")
     ax_impl.set_ylabel("Volatility (daily)")
     ax_impl.legend()
     ax_impl.grid()
 
-    # Plot VRP
     vrp = combined["VRP"]
-    ax_vrp.plot(combined.index, vrp, label=f"VRP - {ticker}", color="black", linewidth=0.8, alpha=0.9)
-    ax_vrp.fill_between(combined.index, vrp, 0, where=(vrp >= 0), color="green", alpha=0.3, label="VRP > 0 (implied > realized)")
-    ax_vrp.fill_between(combined.index, vrp, 0, where=(vrp < 0),  color="red",   alpha=0.3, label="VRP < 0 (realized > implied)")
+    mean_vrp = vrp.mean()
+    ax_vrp.plot(combined.index, vrp, label=f"VRP - {ticker}",
+                color="black", linewidth=0.8, alpha=0.9)
+    ax_vrp.fill_between(combined.index, vrp, 0,
+                        where=(vrp >= 0), color="green", alpha=0.3,
+                        label="VRP > 0 (implied > realized)")
+    ax_vrp.fill_between(combined.index, vrp, 0,
+                        where=(vrp < 0), color="red", alpha=0.3,
+                        label="VRP < 0 (realized > implied)")
     ax_vrp.axhline(0, color="gray", linestyle="--", linewidth=0.8)
+    ax_vrp.axhline(mean_vrp, color="red", linestyle=":", linewidth=1.2,
+                   label=f"Mean VRP = {mean_vrp:.4f}")
     ax_vrp.set_title(f"{ticker} Volatility Risk Premium (VRP)", fontsize=14)
     ax_vrp.set_xlabel("Date")
     ax_vrp.set_ylabel("VRP (daily)")
     ax_vrp.legend()
     ax_vrp.grid()
     fig_impl.savefig(f"{plot_dir}/vrp_{ticker}_{start_date}_{end_date}.png")
-
+    plt.close(fig_impl)
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Assignment 1.1")
     parser.add_argument(
