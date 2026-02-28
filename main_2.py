@@ -5,11 +5,15 @@ import matplotlib.pyplot as plt
 from scipy.stats import t
 from scipy.stats import f
 import os
+from mpl_toolkits.mplot3d import Axes3D
+import matplotlib.colors as mcolors
+from scipy.ndimage import gaussian_filter
+
 
 output_dir = "results"
 os.makedirs(output_dir, exist_ok=True)
 
-def simulate_hedging(S0, r, sigma, T, N, K, hedge_freq=1, num_paths=1, seed=None):
+def simulate_hedging(S0, r, sigma, T, N, K, sigma_delta, hedge_freq=1, num_paths=1, seed=None):
     if seed is not None:
         np.random.seed(seed)
     else:
@@ -36,8 +40,8 @@ def simulate_hedging(S0, r, sigma, T, N, K, hedge_freq=1, num_paths=1, seed=None
 
         # Initial option price and delta 
         if T != 0: 
-            d1 = (np.log(S0/K)+(r+1/2*sigma**2)*T) / (sigma * np.sqrt(T))
-            d2 = d1 - sigma*np.sqrt(T)
+            d1 = (np.log(S0/K)+(r+1/2*sigma_delta**2)*T) / (sigma_delta * np.sqrt(T))
+            d2 = d1 - sigma_delta*np.sqrt(T)
 
             C = np.zeros(len(timesteps))
             C[0] = S0*norm.cdf(d1) - K*np.exp(-r*T)*norm.cdf(d2)
@@ -54,8 +58,8 @@ def simulate_hedging(S0, r, sigma, T, N, K, hedge_freq=1, num_paths=1, seed=None
 
             tau = T - timesteps[t]
             if tau > 0: 
-                d1 = (np.log(S[t]/K)+(r+1/2*sigma**2)*tau) / (sigma * np.sqrt(tau))
-                d2 = d1 - sigma*np.sqrt(tau)
+                d1 = (np.log(S[t]/K)+(r+1/2*sigma_delta**2)*tau) / (sigma_delta * np.sqrt(tau))
+                d2 = d1 - sigma_delta*np.sqrt(tau)
                 delta = norm.cdf(d1)
                 C[t] = S[t]*norm.cdf(d1) - K*np.exp(-r*tau)*norm.cdf(d2)
             else:
@@ -121,7 +125,6 @@ def hypothesis_test1(sample1, sample2, label1="Sample 1", label2="Sample 2", alp
 
     return var1, var2, F_stat, p_value
 
-    
 def plot_hedging_error(timesteps, all_errors_time, ax=None, title='', ylim=None):
     """
     Plots hedging errors over time for multiple paths, show mean and variability
@@ -192,6 +195,151 @@ def plot_final_hedging_error(list_of_error_sets, labels, bins=40):
     plt.legend()
     return fig
 
+def compute_mismatched_volatility_stats(S0, r, T, N, K, sigma_S_list, sigma_delta_list, hedge_freq=1, num_paths=100, seed=42):
+    """Compute mean and variance of final hedging errors for all (sigma_S, sigma_delta) combinations."""
+    
+    mean_errors = np.zeros((len(sigma_S_list), len(sigma_delta_list)))
+    var_errors = np.zeros((len(sigma_S_list), len(sigma_delta_list)))
+    
+    for i, sigma_S in enumerate(sigma_S_list):
+        for j, sigma_delta in enumerate(sigma_delta_list):
+            _, _, _, _, _, final_errors = simulate_hedging(
+                S0=S0,
+                r=r,
+                sigma=sigma_S,
+                T=T,
+                N=N,
+                K=K,
+                sigma_delta=sigma_delta,
+                hedge_freq=hedge_freq,
+                num_paths=num_paths,
+                seed=seed
+            )
+            final_errors = np.array(final_errors)
+            mean_errors[i, j] = final_errors.mean()
+            var_errors[i, j] = final_errors.var()
+    
+    return mean_errors, var_errors
+
+def plot_mismatched_volatility(sigma_S_list, sigma_delta_list, mean_errors, var_errors, title=''):
+    """Visualize mismatched volatility impact: 3D surfaces and heatmaps."""
+    
+    pink_blue = plt.cm.RdBu_r
+
+    Sigma_S, Sigma_delta = np.meshgrid(sigma_S_list, sigma_delta_list, indexing='ij')
+    var_smooth = gaussian_filter(var_errors, sigma=0.5)
+
+    # Figure 1: 3D surface + heatmap 
+    fig = plt.figure(figsize=(18, 7))
+    fig.patch.set_facecolor('white')
+    fig.suptitle(title, color='black', fontsize=16, y=0.95)
+
+    ax1 = fig.add_subplot(1, 2, 1, projection='3d')
+    gs = fig.add_gridspec(1, 2, width_ratios=[1.4, 1])
+    ax2 = fig.add_subplot(gs[1])
+    ax1.set_facecolor('white')
+
+    ax1.set_xticks(np.linspace(sigma_S_list[0], sigma_S_list[-1], 5))
+    ax1.set_yticks(np.linspace(sigma_delta_list[0], sigma_delta_list[-1], 5))
+
+    surf1 = ax1.plot_surface(
+        Sigma_S, Sigma_delta, var_smooth,
+        cmap=pink_blue,
+        alpha=0.82,
+        edgecolor='none',
+        rstride=1, cstride=1
+    )
+
+    ax1.contourf(Sigma_S, Sigma_delta, var_smooth,
+                 zdir='z', offset=var_smooth.min(),
+                 cmap=pink_blue, alpha=0.2, levels=10)
+    
+    ax1.zaxis.set_ticks(np.linspace(var_smooth.min(), var_smooth.max(), 6))
+    ax1.set_xlabel('Stock Volatility σ_S', color='black', labelpad=8)
+    ax1.set_ylabel('Delta Volatility σ_δ', color='black', labelpad=8)
+    ax1.set_zlabel('Variance of Hedging Error', color='black', labelpad=8)
+    ax1.set_title('Variance Surface\nσ_S vs σ_δ', color='black', fontsize=13, pad=12)
+    ax1.tick_params(colors='black')
+    ax1.xaxis.pane.fill = False
+    ax1.yaxis.pane.fill = False
+    ax1.zaxis.pane.fill = False
+    ax1.xaxis.pane.set_edgecolor('#dddddd')
+    ax1.yaxis.pane.set_edgecolor('#dddddd')
+    ax1.zaxis.pane.set_edgecolor('#dddddd')
+    ax1.grid(True, color='#dddddd', linewidth=0.4)
+
+    cb1 = fig.colorbar(surf1, ax=ax1, shrink=0.45, aspect=12, pad=0.1)
+    cb1.ax.yaxis.set_tick_params(color='black')
+    plt.setp(cb1.ax.yaxis.get_ticklabels(), color='black')
+
+    # --- Heatmap ---
+    ax2.set_facecolor('white')
+
+    im = ax2.imshow(
+        var_smooth,
+        origin='lower', aspect='auto',
+        extent=[sigma_delta_list[0], sigma_delta_list[-1],
+                sigma_S_list[0],     sigma_S_list[-1]],
+        cmap=pink_blue,
+        interpolation='bilinear'
+    )
+
+    ax2.contour(
+        np.linspace(sigma_delta_list[0], sigma_delta_list[-1], var_smooth.shape[1]),
+        np.linspace(sigma_S_list[0],     sigma_S_list[-1],     var_smooth.shape[0]),
+        var_smooth,
+        levels=8, colors='black', alpha=0.25, linewidths=0.7
+    )
+
+    ax2.set_xlabel('Delta Volatility σ_δ', color='black')
+    ax2.set_ylabel('Stock Volatility σ_S', color='black')
+    ax2.set_title('Heatmap of Hedging Error Variance', color='black', fontsize=13)
+    ax2.tick_params(colors='black')
+    for spine in ax2.spines.values():
+        spine.set_edgecolor('#dddddd')
+
+    cb2 = fig.colorbar(im, ax=ax2, fraction=0.046, pad=0.04)
+    cb2.ax.yaxis.set_tick_params(color='black')
+    plt.setp(cb2.ax.yaxis.get_ticklabels(), color='black')
+
+    plt.tight_layout(pad=3.0)
+    plt.show()
+
+    # Figure 2: Mismatch line plot 
+    mismatches = Sigma_delta - Sigma_S
+    unique_mismatch = np.unique(mismatches)
+    avg_var = np.array([var_errors[np.isclose(mismatches, m)].mean() for m in unique_mismatch])
+
+    fig2, ax3 = plt.subplots(figsize=(9, 5))
+    fig2.patch.set_facecolor('white')
+    fig2.suptitle(title, color='black', fontsize=16, y=0.95)
+    ax3.set_facecolor('white')
+
+    sc = ax3.scatter(unique_mismatch, avg_var,
+                     c=avg_var, cmap=pink_blue, s=55, zorder=3)
+    ax3.plot(unique_mismatch, avg_var,
+             color='#4f8ff6', linewidth=1.8, alpha=0.6, zorder=2)
+
+    ax3.axvline(0, color='black', linewidth=0.8, linestyle='--', alpha=0.4)
+
+    ax3.set_xlabel('Volatility Mismatch  (σ_δ − σ_S)', color='black')
+    ax3.set_ylabel('Avg Variance of Final Hedging Error', color='black')
+    ax3.set_title('Effect of Volatility Mismatch on Hedging Performance',
+                  color='black', fontsize=13)
+    ax3.tick_params(colors='black')
+    ax3.grid(True, color='#dddddd', linewidth=0.5)
+    for spine in ax3.spines.values():
+        spine.set_edgecolor('#dddddd')
+
+    cb3 = fig2.colorbar(sc, ax=ax3, pad=0.02)
+    cb3.ax.yaxis.set_tick_params(color='black')
+    plt.setp(cb3.ax.yaxis.get_ticklabels(), color='black')
+
+    plt.tight_layout()
+    plt.show()
+
+    return fig, fig2
+
 def main():
 
     # Hedging simulation
@@ -201,17 +349,18 @@ def main():
     sigma = 0.2
     T = 1
     N = 252 # * 60 * 60 # stock evolves every minute
-    num_paths = 500
+    num_paths = 100
 
-    # Q1. Hypothesis test: hedging error for daily vs. weekly hedging
+    # Q1: Matched volatility 
+    # Hypothesis test: hedging error for daily vs. weekly hedging
     # Simulate daily hedging
     timesteps, _, _, _, all_errors_daily, final_errors_daily = simulate_hedging(
-        S0, r, sigma, T, N, K, hedge_freq=1, num_paths=num_paths, seed=10
+        S0, r, sigma, T, N, K, sigma_delta=sigma, hedge_freq=1, num_paths=num_paths, seed=10
     )
 
     # Simulate weekly hedging
     _, _, _, _, all_errors_weekly, final_errors_weekly = simulate_hedging(
-        S0, r, sigma, T, N, K, hedge_freq=5, num_paths=num_paths, seed=10
+        S0, r, sigma, T, N, K, sigma_delta=sigma, hedge_freq=5, num_paths=num_paths, seed=10
     )
 
     # Hypothesis test: Compare variances
@@ -245,6 +394,33 @@ def main():
     fig2.savefig(os.path.join(output_dir, "final_hedging_error_histograms.png"), dpi=300)
     plt.show()
 
+    # Q2: Mismatched volatility 
+    # Daily hedging 
+
+    sigma_S_list = np.linspace(0.1, 0.8, 10)
+    sigma_delta_list = np.linspace(0.1, 0.8, 10)
+
+    mean_errors, var_errors = compute_mismatched_volatility_stats(
+        S0, r, T, N, K, sigma_S_list, sigma_delta_list,
+        hedge_freq=1, num_paths=num_paths, seed=42
+    )
+
+    print(f"Mean Errors for Daily Hedging with Mismatched Volatility:{mean_errors}")
+
+    fig3, fig4 = plot_mismatched_volatility(sigma_S_list, sigma_delta_list, mean_errors, var_errors, title="Daily Hedging: Impact of Volatility Mismatch")
+    fig3.savefig(os.path.join(output_dir, "mismatched_volatility_analysis.png"), dpi=300)
+    fig4.savefig(os.path.join(output_dir, "volatility_mismatch_lineplot.png"), dpi=300)
+
+    # Weekly hedging
+    mean_errors_weekly, var_errors_weekly = compute_mismatched_volatility_stats(
+        S0, r, T, N, K, sigma_S_list, sigma_delta_list,
+        hedge_freq=5, num_paths=num_paths, seed=42
+    )
+    
+    fig5, fig6 = plot_mismatched_volatility(sigma_S_list, sigma_delta_list, mean_errors_weekly, var_errors_weekly, title="Weekly Hedging: Impact of Volatility Mismatch")
+    fig5.savefig(os.path.join(output_dir, "mismatched_volatility_analysis_weekly.png"), dpi=300)
+    fig6.savefig(os.path.join(output_dir, "volatility_mismatch_lineplot_weekly.png"), dpi=300)
+    
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Assignment 1.2")
