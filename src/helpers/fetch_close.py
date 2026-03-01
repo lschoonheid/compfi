@@ -16,7 +16,9 @@ def fetch_spx_close(start_date, end_date):
     end = pd.to_datetime(end_date)
 
     try:
-        df: pd.DataFrame = yf.download("^GSPC", start=start, end=end)  # pyright: ignore[reportAssignmentType]
+        df: pd.DataFrame = yf.download(
+            "^GSPC", start=start, end=end
+        )  # pyright: ignore[reportAssignmentType]
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
         if "Adj Close" in df.columns:
@@ -39,7 +41,9 @@ def fetch_vix_close(start_date, end_date):
 
     # Try FRED first
     try:
-        df: pd.DataFrame = yf.download("^VIX", start=start, end=end)  # pyright: ignore[reportAssignmentType]
+        df: pd.DataFrame = yf.download(
+            "^VIX", start=start, end=end
+        )  # pyright: ignore[reportAssignmentType]
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
         if "Adj Close" in df.columns and "Close" not in df.columns:
