@@ -340,6 +340,76 @@ def plot_mismatched_volatility(sigma_S_list, sigma_delta_list, mean_errors, var_
 
     return fig, fig2
 
+def plot_cumulative_PnL(T, N, dt, r, S0, sigma_imp):
+    np.random.seed(42)
+    t = np.arange(N) * dt
+    time_axis = np.linspace(0, T, N)
+
+    fig, ax = plt.subplots(figsize=(13, 7))
+    fig.patch.set_facecolor('white')
+    ax.set_facecolor('white')
+
+    cases_above = [
+        (sigma_imp * 1.2, '#4a9eff', 0.45, 0.9),
+        (sigma_imp * 1.4, '#4a9eff', 0.60, 0.9),
+        (sigma_imp * 1.6, '#4a9eff', 0.75, 0.9),
+        (sigma_imp * 1.8, '#7fb8ff', 0.90, 1.1),
+        (sigma_imp * 2.0, '#aad4ff', 1.00, 1.3),
+    ]
+    cases_below = [
+        (sigma_imp * 0.85, '#c8956b', 0.45, 0.9),
+        (sigma_imp * 0.70, '#c8956b', 0.60, 0.9),
+        (sigma_imp * 0.55, '#b87d50', 0.75, 0.9),
+        (sigma_imp * 0.40, '#a0673a', 0.90, 1.1),
+        (sigma_imp * 0.25, '#8f5530', 1.00, 1.3),
+    ]
+
+    def compute_pnl(sr):
+        Z = np.random.normal(size=N)
+        S = np.zeros(N+1)
+        S[0] = S0
+        for i in range(N):
+            S[i+1] = S[i] * np.exp((r - 0.5*sr**2)*dt + sr*np.sqrt(dt)*Z[i])
+        tau = np.maximum(T - t, 1e-6)
+        d1 = (np.log(S[:-1]/S0) + (r + 0.5*sigma_imp**2)*tau) / (sigma_imp*np.sqrt(tau))
+        gamma = norm.pdf(d1) / (S[:-1] * sigma_imp * np.sqrt(tau))
+        contrib = 0.5 * gamma * S[:-1]**2 * (sr**2 - sigma_imp**2) * dt * np.exp(-r*t)
+        return np.cumsum(contrib)
+
+    for i, (sr, color, alpha, lw) in enumerate(cases_above):
+        pnl = compute_pnl(sr)
+        label = f'$\\sigma_{{real}}$ = {sr:.2f} > $\\sigma_{{imp}}$' if i == len(cases_above)-1 else None
+        ax.plot(time_axis, pnl, color=color, alpha=alpha, linewidth=lw, label=label)
+
+    for i, (sr, color, alpha, lw) in enumerate(cases_below):
+        pnl = compute_pnl(sr)
+        label = f'$\\sigma_{{real}}$ = {sr:.2f} < $\\sigma_{{imp}}$' if i == len(cases_below)-1 else None
+        ax.plot(time_axis, pnl, color=color, alpha=alpha, linewidth=lw, label=label)
+
+    np.random.seed(42)
+    pnl_eq = compute_pnl(sigma_imp)
+    ax.plot(time_axis, pnl_eq, color='#ff4444', linewidth=2.8,
+            label=f'$\\sigma_{{real}} = \\sigma_{{imp}}$ = {sigma_imp:.2f}', zorder=5)
+
+    ax.axhline(0, color='black', linestyle='--', linewidth=0.8, alpha=0.4)
+
+    ax.set_title('Delta-Hedged Portfolio — Volatility Mismatch P&L',
+                 color='black', fontsize=15, fontweight='normal', pad=18, fontfamily='serif')
+    ax.set_xlabel('Time (years)', color='#444444', fontsize=11)
+    ax.set_ylabel('Discounted Cumulative P&L', color='#444444', fontsize=11)
+    ax.tick_params(colors='#444444')
+    for spine in ax.spines.values():
+        spine.set_edgecolor('#cccccc')
+
+    ax.legend(facecolor='white', edgecolor='#cccccc',
+              labelcolor='black', fontsize=9.5, loc='upper left')
+    ax.grid(True, color='#eeeeee', linewidth=0.5, linestyle='-')
+
+    plt.tight_layout()
+    plt.show()
+    return fig
+
+
 def main():
 
     # Hedging simulation
@@ -349,7 +419,7 @@ def main():
     sigma = 0.2
     T = 1
     N = 252 # * 60 * 60 # stock evolves every minute
-    num_paths = 100
+    num_paths = 80
 
     # Q1: Matched volatility 
     # Hypothesis test: hedging error for daily vs. weekly hedging
@@ -420,7 +490,18 @@ def main():
     fig5, fig6 = plot_mismatched_volatility(sigma_S_list, sigma_delta_list, mean_errors_weekly, var_errors_weekly, title="Weekly Hedging: Impact of Volatility Mismatch")
     fig5.savefig(os.path.join(output_dir, "mismatched_volatility_analysis_weekly.png"), dpi=300)
     fig6.savefig(os.path.join(output_dir, "volatility_mismatch_lineplot_weekly.png"), dpi=300)
-    
+
+    # Q3: Cumulative PnL 
+    T= 1
+    N = 252
+    dt = T/N
+    r = 0.05
+    S0 = 100 
+    sigma_imp =0.2
+    sigma_real = 0.25
+
+    fig7 = plot_cumulative_PnL(T, N, dt, r, S0, sigma_imp)
+    fig7.savefig(os.path.join(output_dir, "cumulative_pnl.png"), dpi=300)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Assignment 1.2")
