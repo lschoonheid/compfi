@@ -67,17 +67,12 @@ def load_and_clean_options(path: str) -> pd.DataFrame:
     n_before_iv = len(df)
     df = df[df["impl_volatility"].notna() & (df["impl_volatility"] > 0)].copy()
     n_after_iv = len(df)
-    print(
-        f"Rows after removing invalid IV: {n_after_iv}  "
-        f"(dropped {n_before_iv - n_after_iv})"
-    )
+    print(f"Rows after removing invalid IV: {n_after_iv}  " f"(dropped {n_before_iv - n_after_iv})")
 
     # ── Required reporting ────────────────────────────────────────────────────
     print(f"\n--- Step 1 Report ---")
     print(f"Raw rows:               {n_raw}")
-    print(
-        f"After calls filter:     {n_calls}  " f"(dropped {n_raw - n_calls} puts/other)"
-    )
+    print(f"After calls filter:     {n_calls}  " f"(dropped {n_raw - n_calls} puts/other)")
     print(f"After IV filter:        {n_after_iv}")
     print(f"Unique trading dates:   {df['date'].nunique()}")
     print(f"Unique expiries:        {df['exdate'].nunique()}")
@@ -206,9 +201,7 @@ def load_spx_and_merge(df: pd.DataFrame, plot_dir: str) -> pd.DataFrame:
     ax2.set_ylabel("Index Points")
     ax2.grid(alpha=0.4)
 
-    fig.suptitle(
-        "SPX Underlying Series — February 2023", fontsize=14, fontweight="bold"
-    )
+    fig.suptitle("SPX Underlying Series — February 2023", fontsize=14, fontweight="bold")
     fig.tight_layout()
     fig.savefig(f"{plot_dir}/spx_series.png", bbox_inches="tight")
     plt.close(fig)
