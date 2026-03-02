@@ -15,9 +15,7 @@ output_dir = "results/Part2"
 os.makedirs(output_dir, exist_ok=True)
 
 
-def simulate_hedging(
-    S0, r, sigma, T, N, K, sigma_delta, hedge_freq=1, num_paths=1, seed=None
-):
+def simulate_hedging(S0, r, sigma, T, N, K, sigma_delta, hedge_freq=1, num_paths=1, seed=None):
     if seed is not None:
         np.random.seed(seed)
     else:
@@ -44,9 +42,7 @@ def simulate_hedging(
 
         # Initial option price and delta
         if T != 0:
-            d1 = (np.log(S0 / K) + (r + 1 / 2 * sigma_delta**2) * T) / (
-                sigma_delta * np.sqrt(T)
-            )
+            d1 = (np.log(S0 / K) + (r + 1 / 2 * sigma_delta**2) * T) / (sigma_delta * np.sqrt(T))
             d2 = d1 - sigma_delta * np.sqrt(T)
 
             C = np.zeros(len(timesteps))
@@ -60,15 +56,11 @@ def simulate_hedging(
 
         for t in range(1, len(timesteps)):
             Z = np.random.normal(0, 1)
-            S[t] = (
-                S[t - 1] + r * S[t - 1] * dt + sigma * S[t - 1] * np.sqrt(dt) * Z
-            )  # stock price
+            S[t] = S[t - 1] + r * S[t - 1] * dt + sigma * S[t - 1] * np.sqrt(dt) * Z  # stock price
 
             tau = T - timesteps[t]
             if tau > 0:
-                d1 = (np.log(S[t] / K) + (r + 1 / 2 * sigma_delta**2) * tau) / (
-                    sigma_delta * np.sqrt(tau)
-                )
+                d1 = (np.log(S[t] / K) + (r + 1 / 2 * sigma_delta**2) * tau) / (sigma_delta * np.sqrt(tau))
                 d2 = d1 - sigma_delta * np.sqrt(tau)
                 delta = norm.cdf(d1)
                 C[t] = S[t] * norm.cdf(d1) - K * np.exp(-r * tau) * norm.cdf(d2)
@@ -106,9 +98,7 @@ def simulate_hedging(
     )
 
 
-def hypothesis_test1(
-    sample1, sample2, label1="Sample 1", label2="Sample 2", alpha=0.05
-):
+def hypothesis_test1(sample1, sample2, label1="Sample 1", label2="Sample 2", alpha=0.05):
     """
     Two-tailed F-test for equality of variances.
 
@@ -161,9 +151,7 @@ def plot_hedging_error(timesteps, all_errors_time, ax=None, title="", ylim=None)
         fig, ax = plt.subplots(figsize=(10, 6))
 
     ax.plot(timesteps, all_errors_time.T, color="blue", alpha=0.2, linewidth=0.2)
-    ax.plot(
-        timesteps, mean_error, color="blue", linewidth=2, label="Mean Hedging Error"
-    )
+    ax.plot(timesteps, mean_error, color="blue", linewidth=2, label="Mean Hedging Error")
     ax.fill_between(
         timesteps,
         mean_error - std_error,
@@ -205,18 +193,12 @@ def plot_final_hedging_error(list_of_error_sets, labels, bins=40):
         std = np.sqrt(var)
 
         # Histogram
-        axes[i].hist(
-            errors, bins=bins, density=True, alpha=0.3, color="blue", edgecolor="black"
-        )
+        axes[i].hist(errors, bins=bins, density=True, alpha=0.3, color="blue", edgecolor="black")
 
         axes[i].axvline(mean, linestyle="--", linewidth=2, label="Mean", color="blue")
 
-        axes[i].axvline(
-            mean + std, linestyle=":", linewidth=2, label="+1 Std", color="black"
-        )
-        axes[i].axvline(
-            mean - std, linestyle=":", linewidth=2, label="-1 Std", color="black"
-        )
+        axes[i].axvline(mean + std, linestyle=":", linewidth=2, label="+1 Std", color="black")
+        axes[i].axvline(mean - std, linestyle=":", linewidth=2, label="-1 Std", color="black")
 
         axes[i].set_title(f"{labels[i]}\nVariance = {var:.6f} | Std = {std:.6f}")
         axes[i].set_xlabel("Final Hedging Error")
@@ -259,12 +241,10 @@ def compute_mismatched_volatility_stats(
     return mean_errors, var_errors
 
 
-def plot_mismatched_volatility(
-    sigma_S_list, sigma_delta_list, mean_errors, var_errors, title=""
-):
+def plot_mismatched_volatility(sigma_S_list, sigma_delta_list, mean_errors, var_errors, title=""):
     """Visualize mismatched volatility impact: 3D surfaces and heatmaps."""
 
-    pink_blue = plt.cm.RdBu_r
+    pink_blue = plt.cm.RdBu_r  # pyright: ignore[reportAttributeAccessIssue]
 
     Sigma_S, Sigma_delta = np.meshgrid(sigma_S_list, sigma_delta_list, indexing="ij")
     var_smooth = gaussian_filter(var_errors, sigma=0.5)
@@ -310,11 +290,11 @@ def plot_mismatched_volatility(
     ax1.set_zlabel("Variance of Hedging Error", color="black", labelpad=8)
     ax1.set_title("Variance Surface\nσ_S vs σ_δ", color="black", fontsize=13, pad=12)
     ax1.tick_params(colors="black")
-    ax1.xaxis.pane.fill = False
-    ax1.yaxis.pane.fill = False
-    ax1.zaxis.pane.fill = False
-    ax1.xaxis.pane.set_edgecolor("#dddddd")
-    ax1.yaxis.pane.set_edgecolor("#dddddd")
+    ax1.xaxis.pane.fill = False  # pyright: ignore[reportAttributeAccessIssue]
+    ax1.yaxis.pane.fill = False  # pyright: ignore[reportAttributeAccessIssue]
+    ax1.zaxis.pane.fill = False  # pyright: ignore[reportAttributeAccessIssue]
+    ax1.xaxis.pane.set_edgecolor("#dddddd")  # pyright: ignore[reportAttributeAccessIssue]
+    ax1.yaxis.pane.set_edgecolor("#dddddd")  # pyright: ignore[reportAttributeAccessIssue]
     ax1.zaxis.pane.set_edgecolor("#dddddd")
     ax1.grid(True, color="#dddddd", linewidth=0.4)
 
@@ -334,13 +314,15 @@ def plot_mismatched_volatility(
             sigma_delta_list[-1],
             sigma_S_list[0],
             sigma_S_list[-1],
-        ],
+        ],  # pyright: ignore[reportArgumentType]
         cmap=pink_blue,
         interpolation="bilinear",
     )
 
     ax2.contour(
-        np.linspace(sigma_delta_list[0], sigma_delta_list[-1], var_smooth.shape[1]),
+        np.linspace(
+            sigma_delta_list[0], sigma_delta_list[-1], var_smooth.shape[1]  # pyright: ignore[reportGeneralTypeIssues]
+        ),
         np.linspace(sigma_S_list[0], sigma_S_list[-1], var_smooth.shape[0]),
         var_smooth,
         levels=8,
@@ -366,21 +348,15 @@ def plot_mismatched_volatility(
     # Figure 2: Mismatch line plot
     mismatches = Sigma_delta - Sigma_S
     unique_mismatch = np.unique(mismatches)
-    avg_var = np.array(
-        [var_errors[np.isclose(mismatches, m)].mean() for m in unique_mismatch]
-    )
+    avg_var = np.array([var_errors[np.isclose(mismatches, m)].mean() for m in unique_mismatch])
 
     fig2, ax3 = plt.subplots(figsize=(9, 5))
     fig2.patch.set_facecolor("white")
     fig2.suptitle(title, color="black", fontsize=16, y=0.95)
     ax3.set_facecolor("white")
 
-    sc = ax3.scatter(
-        unique_mismatch, avg_var, c=avg_var, cmap=pink_blue, s=55, zorder=3
-    )
-    ax3.plot(
-        unique_mismatch, avg_var, color="#4f8ff6", linewidth=1.8, alpha=0.6, zorder=2
-    )
+    sc = ax3.scatter(unique_mismatch, avg_var, c=avg_var, cmap=pink_blue, s=55, zorder=3)
+    ax3.plot(unique_mismatch, avg_var, color="#4f8ff6", linewidth=1.8, alpha=0.6, zorder=2)
 
     ax3.axvline(0, color="black", linewidth=0.8, linestyle="--", alpha=0.4)
 
@@ -437,31 +413,19 @@ def plot_cumulative_PnL(T, N, dt, r, S0, sigma_imp):
         for i in range(N):
             S[i + 1] = S[i] * np.exp((r - 0.5 * sr**2) * dt + sr * np.sqrt(dt) * Z[i])
         tau = np.maximum(T - t, 1e-6)
-        d1 = (np.log(S[:-1] / S0) + (r + 0.5 * sigma_imp**2) * tau) / (
-            sigma_imp * np.sqrt(tau)
-        )
+        d1 = (np.log(S[:-1] / S0) + (r + 0.5 * sigma_imp**2) * tau) / (sigma_imp * np.sqrt(tau))
         gamma = norm.pdf(d1) / (S[:-1] * sigma_imp * np.sqrt(tau))
-        contrib = (
-            0.5 * gamma * S[:-1] ** 2 * (sr**2 - sigma_imp**2) * dt * np.exp(-r * t)
-        )
+        contrib = 0.5 * gamma * S[:-1] ** 2 * (sr**2 - sigma_imp**2) * dt * np.exp(-r * t)
         return np.cumsum(contrib)
 
     for i, (sr, color, alpha, lw) in enumerate(cases_above):
         pnl = compute_pnl(sr)
-        label = (
-            f"$\\sigma_{{real}}$ = {sr:.2f} > $\\sigma_{{imp}}$"
-            if i == len(cases_above) - 1
-            else None
-        )
+        label = f"$\\sigma_{{real}}$ = {sr:.2f} > $\\sigma_{{imp}}$" if i == len(cases_above) - 1 else None
         ax.plot(time_axis, pnl, color=color, alpha=alpha, linewidth=lw, label=label)
 
     for i, (sr, color, alpha, lw) in enumerate(cases_below):
         pnl = compute_pnl(sr)
-        label = (
-            f"$\\sigma_{{real}}$ = {sr:.2f} < $\\sigma_{{imp}}$"
-            if i == len(cases_below) - 1
-            else None
-        )
+        label = f"$\\sigma_{{real}}$ = {sr:.2f} < $\\sigma_{{imp}}$" if i == len(cases_below) - 1 else None
         ax.plot(time_axis, pnl, color=color, alpha=alpha, linewidth=lw, label=label)
 
     np.random.seed(42)
@@ -586,13 +550,9 @@ def main():
     plt.show()
 
     # Histograms of final hedging errors
-    fig2 = plot_final_hedging_error(
-        [final_errors_daily, final_errors_weekly], ["Daily Hedging", "Weekly Hedging"]
-    )
+    fig2 = plot_final_hedging_error([final_errors_daily, final_errors_weekly], ["Daily Hedging", "Weekly Hedging"])
 
-    fig2.savefig(
-        os.path.join(output_dir, "final_hedging_error_histograms.png"), dpi=300
-    )
+    fig2.savefig(os.path.join(output_dir, "final_hedging_error_histograms.png"), dpi=300)
     plt.show()
 
     # Q2: Mismatched volatility
@@ -623,9 +583,7 @@ def main():
         var_errors,
         title="Daily Hedging: Impact of Volatility Mismatch",
     )
-    fig3.savefig(
-        os.path.join(output_dir, "mismatched_volatility_analysis.png"), dpi=300
-    )
+    fig3.savefig(os.path.join(output_dir, "mismatched_volatility_analysis.png"), dpi=300)
     fig4.savefig(os.path.join(output_dir, "volatility_mismatch_lineplot.png"), dpi=300)
 
     # Weekly hedging
@@ -649,12 +607,8 @@ def main():
         var_errors_weekly,
         title="Weekly Hedging: Impact of Volatility Mismatch",
     )
-    fig5.savefig(
-        os.path.join(output_dir, "mismatched_volatility_analysis_weekly.png"), dpi=300
-    )
-    fig6.savefig(
-        os.path.join(output_dir, "volatility_mismatch_lineplot_weekly.png"), dpi=300
-    )
+    fig5.savefig(os.path.join(output_dir, "mismatched_volatility_analysis_weekly.png"), dpi=300)
+    fig6.savefig(os.path.join(output_dir, "volatility_mismatch_lineplot_weekly.png"), dpi=300)
 
     # Q3: Cumulative PnL
     T = 1
