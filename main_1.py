@@ -11,6 +11,7 @@ import math
 
 from skfolio.datasets import load_sp500_implied_vol_dataset
 from statsmodels.tsa.stattools import coint
+import statsmodels.formula.api as smf
 
 
 # Local imports
@@ -37,7 +38,9 @@ def style_ax(ax, title="", xlabel="Date", ylabel=""):
     ax.set_title(title, fontsize=14)
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
-    ax.legend()
+    handles, labels = ax.get_legend_handles_labels()
+    if handles:
+        ax.legend()
 
 
 # Defaults
@@ -50,6 +53,9 @@ DEFAULT_VRP_ESTIMATOR = "classical_vol"
 
 LN_2 = np.log(2)
 SECONDS_IN_DAY = 24 * 60 * 60
+
+
+# ─── Mathematical estimators ──────────────────────────────────────────────────
 
 
 def log_returns(prices: Prices) -> npt.NDArray[np.float64]:
@@ -190,6 +196,9 @@ def get_volatilities(data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+# ─── Plot functions ───────────────────────────────────────────────────────────
+
+
 def plot_ticker(
     series: Prices,
     ticker: str,
@@ -226,6 +235,9 @@ def plot_ticker(
     )
     plt.close(fig)
     return
+
+
+# ─── I/O and data loading ─────────────────────────────────────────────────────
 
 
 def load_spx_vix_data(
@@ -298,47 +310,59 @@ def estimate_vix(
 def plot_vix_vs_realized(
     realized_vs_vix: pd.DataFrame, ticker: str, plot_dir: str
 ) -> None:
-    """Plot VIX (daily) against all realized volatility estimates over time."""
-    fig, ax = plt.subplots(figsize=(12, 6))
-    ax.plot(
-        realized_vs_vix.index,
-        realized_vs_vix["vix_daily"],
-        label="VIX (daily)",
-        color="black",
-        linestyle="--",
-    )
-    ax.plot(
-        realized_vs_vix.index,
-        realized_vs_vix["classical_vol"],
-        label="Realized Vol - Classical",
-        alpha=0.7,
-    )
-    ax.plot(
-        realized_vs_vix.index,
-        realized_vs_vix["parkinson_vol"],
-        label="Realized Vol - Parkinson",
-        alpha=0.7,
-    )
-    ax.plot(
-        realized_vs_vix.index,
-        np.sqrt(realized_vs_vix["unbiased_realized_vol_sq"]),
-        label="Realized Vol - Unbiased",
-        alpha=0.7,
-        color="red",
-    )
-    ax.plot(
-        realized_vs_vix.index,
-        realized_vs_vix["garman_klass_vol"],
-        label="Realized Vol - Garman-Klass",
-        alpha=0.7,
-    )
-    style_ax(
-        ax,
-        title=f"{ticker} VIX vs Realized Volatility (daily)",
-        ylabel="Volatility (daily)",
-    )
+    """
+    Plot VIX (daily) against each realized volatility estimator in a 2x2 small multiples grid.
+    Each panel shows one estimator vs VIX in black dashed, making comparison cleaner.
+    """
+    estimators = [
+        ("classical_vol", "Classical"),
+        ("parkinson_vol", "Parkinson"),
+        ("garman_klass_vol", "Garman-Klass"),
+        ("unbiased_realized_vol_sq", "Unbiased"),
+    ]
+    colors = ["steelblue", "darkorange", "green", "red"]
+
+    fig, axes = plt.subplots(2, 2, figsize=(16, 10), sharex=True, sharey=False)
+    axes_flat = axes.flatten()
+
+    for ax, (col, label), color in zip(axes_flat, estimators, colors):
+        # For unbiased we need to take sqrt since it stores variance
+        if col == "unbiased_realized_vol_sq":
+            series = np.sqrt(realized_vs_vix[col])
+        else:
+            series = realized_vs_vix[col]
+
+        ax.plot(
+            realized_vs_vix.index,
+            realized_vs_vix["vix_daily"],
+            label="VIX (daily)",
+            color="black",
+            linestyle="--",
+            linewidth=0.8,
+            alpha=0.8,
+        )
+        ax.plot(
+            realized_vs_vix.index,
+            series,
+            label=f"{label}",
+            color=color,
+            alpha=0.7,
+            linewidth=0.8,
+        )
+        style_ax(
+            ax,
+            title=f"{label} vs VIX",
+            ylabel="Volatility (daily)",
+        )
+
     start_date = str(realized_vs_vix.index[0].date())
     end_date = str(realized_vs_vix.index[-1].date())
+    fig.suptitle(
+        f"{ticker} Realized Volatility Estimators vs VIX (daily)",
+        fontsize=16,
+        fontweight="bold",
+    )
+    fig.tight_layout()
     fig.savefig(
         f"{plot_dir}/vix_vs_realized_volatility_{ticker}_{start_date}_{end_date}.png"
     )
@@ -375,64 +399,90 @@ def plot_vix_bar(VIX_hat: float, vix_market: float, plot_dir: str, date: str) ->
 
 
 def plot_rolling_volatility(
-    volatilities_rolling_30_df: pd.DataFrame, ticker: str, window: int, plot_dir: str
+    volatilities_rolling_30_df: pd.DataFrame,
+    ticker: str,
+    window: int,
+    plot_dir: str,
 ) -> None:
-    """Plot rolling volatility estimates and drift over time."""
-    fig, (ax_vol, ax_drift) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
-    ax_vol.plot(
-        volatilities_rolling_30_df.index,
-        volatilities_rolling_30_df["classical_vol"],
-        label="Classical Volatility",
-        color="blue",
-        alpha=0.5,
-    )
-    ax_vol.plot(
-        volatilities_rolling_30_df.index,
-        volatilities_rolling_30_df["parkinson_vol"],
-        label="Parkinson Volatility",
-        color="orange",
-        alpha=0.5,
-    )
-    ax_vol.plot(
-        volatilities_rolling_30_df.index,
-        volatilities_rolling_30_df["garman_klass_vol"],
-        label="Garman-Klass Volatility",
-        color="green",
-        alpha=0.5,
-    )
-    ax_vol.plot(
-        volatilities_rolling_30_df.index,
-        np.sqrt(volatilities_rolling_30_df["unbiased_realized_vol_sq"]),
-        label="Unbiased Realized Volatility",
-        color="red",
-        alpha=0.5,
-    )
-    ax_vol.set_xlim(
-        volatilities_rolling_30_df.index[0], volatilities_rolling_30_df.index[-1]
-    )
-    style_ax(
-        ax_vol,
-        title=f"{ticker} Rolling Volatility Estimates (Window = {window} days)",
-        ylabel="Volatility (daily)",
-    )
+    """
+    Plot rolling volatility estimates in a 2x2 small multiples grid.
+    Each panel shows one estimator (colored) vs Classical (black dashed)
+    as a stable reference, plus a dedicated drift panel below.
+
+    Layout:
+      Row 1: [Classical vs Parkinson] [Classical vs Garman-Klass]
+      Row 2: [Classical vs Unbiased ] [Drift (mu_hat)            ]
+    """
+    estimators = [
+        ("parkinson_vol",            "Parkinson",    "darkorange"),
+        ("garman_klass_vol",         "Garman-Klass", "green"),
+        ("unbiased_realized_vol_sq", "Unbiased",     "red"),
+    ]
+
+    fig = plt.figure(figsize=(16, 12))
+    import matplotlib.gridspec as gridspec
+    gs = gridspec.GridSpec(2, 2, figure=fig, hspace=0.35, wspace=0.25)
+
+    axes_vol = [fig.add_subplot(gs[0, 0]),
+                fig.add_subplot(gs[0, 1]),
+                fig.add_subplot(gs[1, 0])]
+    ax_drift = fig.add_subplot(gs[1, 1])
+
+    classical = volatilities_rolling_30_df["classical_vol"]
+    idx = volatilities_rolling_30_df.index
+
+    for ax, (col, label, color) in zip(axes_vol, estimators):
+        if col == "unbiased_realized_vol_sq":
+            series = np.sqrt(volatilities_rolling_30_df[col])
+        else:
+            series = volatilities_rolling_30_df[col]
+
+        # Reference: Classical in black dashed
+        ax.plot(
+            idx, classical,
+            color="black", linestyle="--", linewidth=0.8,
+            alpha=0.7, label="Classical (reference)",
+        )
+        # Estimator
+        ax.plot(
+            idx, series,
+            color=color, linewidth=0.9, alpha=0.8,
+            label=label,
+        )
+        ax.set_xlim(idx[0], idx[-1])
+        style_ax(
+            ax,
+            title=f"{label} vs Classical",
+            ylabel="Volatility (daily)",
+        )
+
+    # Drift panel
     ax_drift.plot(
-        volatilities_rolling_30_df.index,
+        idx,
         volatilities_rolling_30_df["mu_hat"],
-        label="Drift Estimate (mu_hat)",
-        color="purple",
-        alpha=0.5,
+        color="purple", linewidth=0.8, alpha=0.8,
+        label=r"$\hat{\mu}$ (drift)",
     )
-    ax_drift.set_xlim(
-        volatilities_rolling_30_df.index[0], volatilities_rolling_30_df.index[-1]
-    )
+    ax_drift.axhline(0, color="gray", linewidth=0.7, linestyle="--")
+    ax_drift.set_xlim(idx[0], idx[-1])
     style_ax(
         ax_drift,
-        title=f"{ticker} Rolling Drift Estimates (Window = {window} days)",
+        title=r"Rolling Drift Estimate $\hat{\mu}$",
         ylabel="Drift (daily)",
     )
-    start_date = str(volatilities_rolling_30_df.index[0].date())
-    end_date = str(volatilities_rolling_30_df.index[-1].date())
-    fig.savefig(f"{plot_dir}/rolling_volatility_{ticker}_{start_date}_{end_date}.png")
+
+    fig.suptitle(
+        f"{ticker} Rolling Volatility Estimates (window = {window}d)",
+        fontsize=15,
+        fontweight="bold",
+    )
+
+    start_date = str(idx[0].date())
+    end_date   = str(idx[-1].date())
+    os.makedirs(plot_dir, exist_ok=True)
+    fig.savefig(
+        f"{plot_dir}/rolling_volatility_{ticker}_{start_date}_{end_date}.png"
+    )
     plt.close(fig)
 
 
@@ -592,6 +642,63 @@ def plot_cointegration(
     plt.close(fig)
 
 
+def _plot_regression_data(
+    reg_data: pd.DataFrame,
+    ticker: str,
+    plot_dir: str,
+) -> None:
+    """
+    Plot the three regression series (SPX log returns, VIX changes,
+    realized vol changes) as stacked time-series panels.
+    """
+    fig, (ax_ret, ax_vix, ax_vol) = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
+
+    # --- SPX log returns (bar chart: green up, red down) ---
+    returns = reg_data["spx_returns"]
+    colors = ["steelblue" if r >= 0 else "tomato" for r in returns]
+    ax_ret.bar(returns.index, returns, color=colors, width=1.5, alpha=0.8)
+    ax_ret.axhline(0, color="black", linewidth=0.7)
+    style_ax(ax_ret, title="SPX Daily Log Returns", ylabel="Log Return")
+
+    # --- VIX daily changes ---
+    vix_ch = reg_data["vix_changes"]
+    ax_vix.plot(vix_ch.index, vix_ch, color="black", linewidth=0.9, label="VIX Δ")
+    ax_vix.fill_between(
+        vix_ch.index, vix_ch, 0, where=(vix_ch >= 0), color="red", alpha=0.25
+    )
+    ax_vix.fill_between(
+        vix_ch.index, vix_ch, 0, where=(vix_ch < 0), color="green", alpha=0.25
+    )
+    ax_vix.axhline(0, color="gray", linewidth=0.7, linestyle="--")
+    style_ax(ax_vix, title="VIX Daily Changes (Δ Close)", ylabel="ΔVIX")
+
+    # --- Realized vol daily changes ---
+    vol_ch = reg_data["realized_vol_lagged"]
+    ax_vol.bar(
+        vol_ch.index,
+        vol_ch,
+        color="steelblue",
+        width=1.5,
+        alpha=0.7,
+        label="σ̂_{t-1}^{5d}",
+    )
+    ax_vol.axhline(0, color="gray", linewidth=0.7, linestyle="--")
+    style_ax(
+        ax_vol,
+        title="Lagged 5-day Realized Vol (σ̂_{t-1}^{5d})",
+        ylabel="σ̂_{t-1}^{5d}",
+    )
+
+    fig.suptitle(f"{ticker} SPX Regression Input Series", fontsize=14)
+    fig.tight_layout()
+    os.makedirs(plot_dir, exist_ok=True)
+    fig.savefig(f"{plot_dir}/regression_data_{ticker}.png")
+    plt.close(fig)
+
+
+# ─── Private helpers ──────────────────────────────────────────────────────────
+
+
 def _clear_plots(plot_dir: str) -> None:
     """Remove all PNG files from plot directory."""
     # Clear old plots before generating new ones
@@ -612,6 +719,9 @@ def _plot_price_series(
         plot_ticker(
             series.astype(float), ticker, price_type, start_date, end_date, plot_dir
         )
+
+
+# ─── Data pipeline ────────────────────────────────────────────────────────────
 
 
 def compute_rolling_volatilities(data: pd.DataFrame, window: int = 30) -> pd.DataFrame:
@@ -659,6 +769,238 @@ def merge_vix(
     return realized_vs_vix
 
 
+def compute_regression_data(
+    start_date: str,
+    end_date: str,
+    realized_vs_vix: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Build regression dataset with three columns:
+    - spx_returns:           daily log returns of SPX index (r_t)
+    - vix_changes:           daily first difference of vix_daily (ΔVIX_t)
+    - realized_vol_lagged:   5-day rolling mean of |r_s|, lagged by one
+                             trading day: σ̂_{t-1}^{5d} = mean(|r_{t-5}|,...,|r_{t-1}|)
+
+    Motivation for lagged rolling estimator:
+    - Lag of 1 day: ensures the predictor is strictly predetermined
+      at time t, eliminating any look-ahead bias and the quasi-
+      tautological relationship that arises from regressing r_t on |r_t|.
+    - Rolling window of 5 days: short enough to be reactive to recent
+      volatility regimes, long enough to smooth idiosyncratic daily noise.
+      This corresponds to one trading week — a standard choice in the
+      short-horizon realized volatility literature (Andersen et al., 2003).
+    - |r_t| as base measure: absolute log-return is the standard
+      volatility proxy when intraday data is unavailable (Ding et al., 1993).
+
+    Economic interpretation:
+    - Regression 1 (SPX ~ ΔVIX): tests the contemporaneous leverage effect.
+      Expected: β < 0, high R² (~0.65), since VIX is forward-looking and
+      reacts instantaneously to SPX movements.
+    - Regression 2 (SPX ~ σ̂_{t-1}^{5d}): tests whether lagged realized
+      volatility has directional predictive power for future SPX returns.
+      Expected: β ≈ 0 or small negative, low R² (~0.001-0.01), consistent
+      with the semi-strong form of the Efficient Market Hypothesis
+      (Fama, 1970): past volatility should not predict future returns.
+
+    All series are aligned by date via inner merge.
+    Returns a DataFrame with no NaN rows.
+    """
+    spx = fetch_spx_close(start_date, end_date)
+    spx_returns = np.log(spx["Close"] / spx["Close"].shift(1)).rename("spx_returns")
+
+    # 5-day rolling mean of absolute log-returns, lagged by 1 trading day.
+    # .shift(1) ensures σ̂_{t-1} is used as predictor for r_t.
+    # .rolling(5).mean() computes the mean over the trailing 5-day window.
+    realized_vol_lagged = (
+        spx_returns.abs()
+        .rolling(window=5, min_periods=5)
+        .mean()
+        .shift(1)
+        .rename("realized_vol_lagged")
+    )
+
+    vix_changes = realized_vs_vix["vix_daily"].diff().rename("vix_changes")
+
+    reg_data = (
+        spx_returns.to_frame()
+        .merge(vix_changes.to_frame(), left_index=True, right_index=True, how="inner")
+        .merge(
+            realized_vol_lagged.to_frame(),
+            left_index=True,
+            right_index=True,
+            how="inner",
+        )
+        .dropna()
+    )
+    return reg_data
+
+
+# ─── Statistical analysis ─────────────────────────────────────────────────────
+
+
+def run_regressions(reg_data: pd.DataFrame) -> None:
+    """
+    Run two OLS regressions and print summaries:
+    1. spx_returns ~ vix_changes        (leverage effect)
+    2. spx_returns ~ realized_vol_changes
+    """
+    print("\n--- Regression 1: SPX Returns ~ VIX Changes ---")
+    model1 = smf.ols("spx_returns ~ vix_changes", data=reg_data).fit()
+    print(model1.summary())
+
+    print("\n--- Regression 2: SPX Returns ~ Lagged 5-day Realized Vol ---")
+    model2 = smf.ols("spx_returns ~ realized_vol_lagged", data=reg_data).fit()
+    print(model2.summary())
+
+
+def plot_regressions(
+    reg_data: pd.DataFrame,
+    plot_dir: str,
+) -> None:
+    """
+    Two-panel scatter plot with OLS regression lines.
+    Left panel:  SPX returns vs VIX changes
+    Right panel: SPX returns vs realized vol changes
+    Each panel shows:
+    - scatter points (alpha=0.2, size=6)
+    - red OLS regression line
+    - annotation box with β slope and R²
+    - horizontal and vertical gray dashed lines at zero
+    """
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
+
+    for ax, xcol, xlabel in [
+        (ax1, "vix_changes",         r"$\Delta$VIX (daily units)"),
+        (ax2, "realized_vol_lagged", r"$\hat{\sigma}_{t-1}^{5d}$ — Lagged 5-day Realized Vol"),
+    ]:
+        x = reg_data[xcol].values
+        y = reg_data["spx_returns"].values
+
+        # Scatter
+        ax.scatter(x, y, alpha=0.2, s=6, color="steelblue")
+
+        # OLS line via numpy polyfit
+        coeffs = np.polyfit(x, y, 1)
+        x_line = np.linspace(x.min(), x.max(), 200)
+        ax.plot(
+            x_line,
+            np.polyval(coeffs, x_line),
+            color="red",
+            linewidth=1.5,
+            label="OLS fit",
+        )
+
+        # R²
+        y_hat = np.polyval(coeffs, x)
+        ss_res = np.sum((y - y_hat) ** 2)
+        ss_tot = np.sum((y - y.mean()) ** 2)
+        r2 = 1 - ss_res / ss_tot
+
+        # Annotation
+        ax.annotate(
+            f"β = {coeffs[0]:.5f}\nR² = {r2:.3f}",
+            xy=(0.05, 0.90),
+            xycoords="axes fraction",
+            fontsize=11,
+            bbox=dict(boxstyle="round,pad=0.3", facecolor="white", alpha=0.8),
+        )
+
+        # Zero lines
+        ax.axhline(0, color="gray", linewidth=0.7, linestyle="--")
+        ax.axvline(0, color="gray", linewidth=0.7, linestyle="--")
+
+        # Clip x-axis to 99th percentile to prevent outlier stretching
+        x_lo = np.percentile(x, 1) if x.min() < 0 else 0.0
+        x_hi = np.percentile(x, 99)
+        ax.set_xlim(x_lo, x_hi)
+
+        style_ax(
+            ax,
+            title=f"SPX Returns vs {xlabel}",
+            xlabel=xlabel,
+            ylabel=r"SPX Log Return $r_t$",
+        )
+
+    fig.suptitle("SPX Return Regression Analysis", fontsize=14, fontweight="bold")
+    fig.tight_layout()
+    os.makedirs(plot_dir, exist_ok=True)
+    fig.savefig(f"{plot_dir}/regression_spx.png")
+    plt.close(fig)
+
+
+def plot_correlation_heatmap(
+    realized_vs_vix: pd.DataFrame,
+    ticker: str,
+    plot_dir: str,
+) -> None:
+    """
+    Plot a heatmap of the correlation matrix between
+    all realized vol estimators and VIX.
+    """
+    import seaborn as sns
+
+    cols = ["classical_vol", "parkinson_vol", "garman_klass_vol", "vix_daily"]
+    labels = ["Classical", "Parkinson", "Garman-Klass", "VIX"]
+
+    df_corr = realized_vs_vix[cols].copy()
+    df_corr["unbiased_vol"] = np.sqrt(realized_vs_vix["unbiased_realized_vol_sq"])
+    cols_full = cols + ["unbiased_vol"]
+    labels_full = labels + ["Unbiased"]
+    corr = df_corr[cols_full].corr()
+    corr.index = labels_full
+    corr.columns = labels_full
+
+    fig, ax = plt.subplots(figsize=(9, 7))
+    sns.heatmap(
+        corr,
+        ax=ax,
+        annot=True,
+        fmt=".3f",
+        cmap="RdYlGn",
+        vmin=-1,
+        vmax=1,
+        linewidths=0.5,
+        annot_kws={"size": 12},
+    )
+    ax.set_title(
+        f"{ticker} Correlation Matrix — Realized Vol Estimators vs VIX",
+        fontsize=13,
+        pad=12,
+    )
+    fig.tight_layout()
+    os.makedirs(plot_dir, exist_ok=True)
+    fig.savefig(f"{plot_dir}/correlation_heatmap_{ticker}.png")
+    plt.close(fig)
+    print("Correlation heatmap saved.")
+
+
+def _print_annualized_volatilities(
+    vols: pd.DataFrame,
+    ticker: str,
+) -> None:
+    """
+    Print a summary table of all volatility estimators
+    in both daily and annualized (×sqrt(252)) units.
+    """
+    daily = {
+        "Classical": vols["classical_vol"].values[0],
+        "Parkinson": vols["parkinson_vol"].values[0],
+        "Garman-Klass": vols["garman_klass_vol"].values[0],
+        "Unbiased": np.sqrt(max(vols["unbiased_realized_vol_sq"].values[0], 0)),
+    }
+
+    print(f"\n--- Volatility Estimators for {ticker} (full sample) ---")
+    print(f"{'Estimator':<15} {'Daily':>10} {'Annualized':>12}")
+    print("-" * 40)
+    for name, val in daily.items():
+        annualized = val * np.sqrt(252)
+        print(f"{name:<15} {val:>10.5f} {annualized:>11.2%}")
+    print(
+        f"\nDrift (mu_hat): {vols['mu_hat'].values[0]:.5f} daily "
+        f"= {vols['mu_hat'].values[0] * 252:.2%} annualized"
+    )
+
+
 def _print_vix_results(VIX_hat: float, vix_market: float) -> None:
     """Print VIX estimation results to console."""
     print("\n--- Step 5: VIX Estimator ---")
@@ -675,6 +1017,9 @@ def _print_correlation_matrix(realized_vs_vix: pd.DataFrame) -> None:
     print(corr_matrix)
 
 
+# ─── Entrypoint ───────────────────────────────────────────────────────────────
+
+
 def main(
     ticker: str = DEFAULT_TICKER,
     start_date: str = DEFAULT_START_DATE,
@@ -683,14 +1028,20 @@ def main(
 ) -> None:
     _clear_plots(plot_dir)
 
+    # --- Data download ---
     data = download_prices_yahoo(ticker, start_date, end_date)
     _plot_price_series(data, ticker, start_date, end_date, plot_dir)
 
-    print("Volatilities for the entire sample:\n", get_volatilities(data))
+    # --- Point 3: Historical estimators ---
+    vols_full = get_volatilities(data)
+    print("Volatilities for the entire sample:\n", vols_full)
+    _print_annualized_volatilities(vols_full, ticker)
     volatilities_df = compute_rolling_volatilities(data, window=30)
     realized_vs_implied = merge_implied_vol(volatilities_df, ticker)
-    realized_vs_vix = merge_vix(volatilities_df, start_date, end_date)
+    plot_rolling_volatility(volatilities_df, ticker, window=30, plot_dir=plot_dir)
+    plot_vrp(realized_vs_implied, ticker, plot_dir)
 
+    # --- Point 4 + 5: VIX estimation ---
     vix_date = "2025-03-05"
     S0, F0, vix_market, r, T = load_spx_vix_data(fixed_date=vix_date)
     puts_otm, calls_otm = load_options(
@@ -700,14 +1051,21 @@ def main(
     )
     VIX_hat = estimate_vix(puts_otm, calls_otm, r, T)
     _print_vix_results(VIX_hat, vix_market)
-    _print_correlation_matrix(realized_vs_vix)
-
-    plot_rolling_volatility(volatilities_df, ticker, window=30, plot_dir=plot_dir)
-    plot_vrp(realized_vs_implied, ticker, plot_dir)
     plot_vix_bar(VIX_hat, vix_market, plot_dir, date=vix_date)
+
+    # --- Point 6: Realized vol vs VIX ---
+    realized_vs_vix = merge_vix(volatilities_df, start_date, end_date)
+    _print_correlation_matrix(realized_vs_vix)
     plot_vix_vs_realized(realized_vs_vix, ticker, plot_dir)
     plot_rolling_correlation(realized_vs_vix, ticker, window=252, plot_dir=plot_dir)
     plot_cointegration(realized_vs_vix, ticker, plot_dir)
+    plot_correlation_heatmap(realized_vs_vix, ticker, plot_dir)
+
+    # --- Point 7: Regression analysis ---
+    reg_data = compute_regression_data(start_date, end_date, realized_vs_vix)
+    run_regressions(reg_data)
+    _plot_regression_data(reg_data, ticker, plot_dir)
+    plot_regressions(reg_data, plot_dir)
 
 
 if __name__ == "__main__":
