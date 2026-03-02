@@ -1,24 +1,25 @@
 [project]
 name = "compfi"
 version = "0.1.0"
-description = "Computational Finance"
+description = "Computational Finance – Assignment 1"
 readme = "README.md"
 requires-python = ">=3.11"
+
 dependencies = [
-    "setuptools==82.0.0",
-    "matplotlib==3.10.0",
-    "numpy==2.2.0",
-    "pandas==3.0.1",
-    "pandas_datareader==0.10.0",
-    "tqdm==4.67.1",
-    "numba==0.61.0",
-    "skfolio==0.7.0",
-    "argparse==1.4.0",
-    "yahooquery==2.3.1",
-    "yfinance==0.2.54",
+    "numpy>=2.2",
+    "pandas>=3.0",
+    "matplotlib>=3.10",
+    "scipy>=1.17",
+    "statsmodels>=0.14",
+    "seaborn>=0.13",
+    "tqdm>=4.67",
+    "skfolio>=0.15",
+    "yfinance>=1.2",
+    "yahooquery>=2.4",
+    "pandas-datareader>=0.10",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["src/helpers*", "*"]
+include = ["src*"]
 namespaces = false
