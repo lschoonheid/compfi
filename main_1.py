@@ -48,7 +48,7 @@ DEFAULT_TICKER = "AAPL"
 DEFAULT_START_DATE = "2010-01-01"
 DEFAULT_END_DATE = dt.today().strftime("%Y-%m-%d")
 DEFAULT_PLOT_DIR = "plots"
-DEFAULT_VRP_ESTIMATOR = "classical_vol"
+DEFAULT_VRP_ESTIMATOR = "garman_klass_vol"
 
 
 LN_2 = np.log(2)
@@ -84,7 +84,6 @@ def get_dt(
 ) -> npt.NDArray[np.float64] | float:
     if times is None:
         return 1
-    # TODO: not sure to count weekends as dt =± 3 or keep dt = 1 for all days, even if no trading happens
     if include_non_trading_days:
         return np.array(
             (np.diff(np.array(times.values, dtype=np.float64))) / SECONDS_IN_DAY,
@@ -127,22 +126,6 @@ def unbiased_realized_volatility_estimator(
     return (np.sum(log_S_k_sq / dts) - T * mu_hat_sq) / (N - 1)
 
 
-def sigma(prices: Prices) -> float:
-    return np.std(log_returns(prices))  # pyright: ignore[reportReturnType]
-
-
-def parkinson_estimator(
-    high: Prices, low: Prices, times: Prices | None = None
-) -> float:
-    """Normalizes by T"""
-    assert len(high) == len(
-        low
-    ), "High and Low price series must be of the same length."
-    T = get_T(high, times)
-    term = np.sum(np.log(high / low) ** 2)
-    return np.sqrt(term / (4 * LN_2 * T))
-
-
 def garman_klass_estimator(
     high: Prices, low: Prices, open: Prices, close: Prices, times: Prices | None = None
 ) -> float:
@@ -151,20 +134,6 @@ def garman_klass_estimator(
     term1 = np.sum(np.log(high / low) ** 2) / (2 * T)
     term2 = ((2 * LN_2 - 1) / T) * np.sum(np.log(close / open) ** 2)
     return np.sqrt(term1 - term2)
-
-
-# def calc_yang_zhang_vol(high: Prices, low: Prices, open: Prices, close: Prices) -> float:
-#     n = len(high)
-#     c_prev = close.shift(1)
-#     s2_o = np.log(open / c_prev).var()
-#     s2_c = np.log(close / open).var()
-#     s2_rs = (
-#         np.log(high / open) * (np.log(high / open) - np.log(close / open))
-#         + np.log(low / open) * (np.log(low / open) - np.log(close / open))
-#     ).mean()
-
-#     k = 0.34 / (1.34 + (n + 1) / (n - 1))
-#     return np.sqrt(s2_o + k * s2_c + (1 - k) * s2_rs)
 
 
 def get_volatilities(data: pd.DataFrame) -> pd.DataFrame:
@@ -177,19 +146,15 @@ def get_volatilities(data: pd.DataFrame) -> pd.DataFrame:
 
     # Mean estimator
     mu_hat_N_val = mu_hat(closing, times=times)
-    # Volatility estimator
-    sigma_classical = sigma(closing)
+    # Volatility estimators
     sigma_hat_sq_N = unbiased_realized_volatility_estimator(closing, times=times)
-    sigma_parkinson = parkinson_estimator(high, low, times=times)
     sigma_garman_klass = garman_klass_estimator(
         high, low, opening, closing, times=times
     )
     return pd.DataFrame(
         {
             "mu_hat": mu_hat_N_val,
-            "classical_vol": sigma_classical,
             "unbiased_realized_vol_sq": sigma_hat_sq_N,
-            "parkinson_vol": sigma_parkinson,
             "garman_klass_vol": sigma_garman_klass,
         },
         index=[data.index[-1]],
@@ -311,21 +276,17 @@ def plot_vix_vs_realized(
     realized_vs_vix: pd.DataFrame, ticker: str, plot_dir: str
 ) -> None:
     """
-    Plot VIX (daily) against each realized volatility estimator in a 2x2 small multiples grid.
+    Plot VIX (daily) against each realized volatility estimator in a 1x2 grid.
     Each panel shows one estimator vs VIX in black dashed, making comparison cleaner.
     """
     estimators = [
-        ("classical_vol", "Classical"),
-        ("parkinson_vol", "Parkinson"),
-        ("garman_klass_vol", "Garman-Klass"),
-        ("unbiased_realized_vol_sq", "Unbiased"),
+        ("garman_klass_vol", "Garman-Klass", "green"),
+        ("unbiased_realized_vol_sq", "Unbiased", "red"),
     ]
-    colors = ["steelblue", "darkorange", "green", "red"]
 
-    fig, axes = plt.subplots(2, 2, figsize=(16, 10), sharex=True, sharey=False)
-    axes_flat = axes.flatten()
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6), sharex=True, sharey=False)
 
-    for ax, (col, label), color in zip(axes_flat, estimators, colors):
+    for ax, (col, label, color) in zip(axes, estimators):
         # For unbiased we need to take sqrt since it stores variance
         if col == "unbiased_realized_vol_sq":
             series = np.sqrt(realized_vs_vix[col])
@@ -405,62 +366,38 @@ def plot_rolling_volatility(
     plot_dir: str,
 ) -> None:
     """
-    Plot rolling volatility estimates in a 2x2 small multiples grid.
-    Each panel shows one estimator (colored) vs Classical (black dashed)
-    as a stable reference, plus a dedicated drift panel below.
-
-    Layout:
-      Row 1: [Classical vs Parkinson] [Classical vs Garman-Klass]
-      Row 2: [Classical vs Unbiased ] [Drift (mu_hat)            ]
+    Plot rolling volatility estimates (Garman-Klass and Unbiased) in the
+    top panel, with a dedicated drift panel below.
     """
-    estimators = [
-        ("parkinson_vol",            "Parkinson",    "darkorange"),
-        ("garman_klass_vol",         "Garman-Klass", "green"),
-        ("unbiased_realized_vol_sq", "Unbiased",     "red"),
-    ]
-
-    fig = plt.figure(figsize=(16, 12))
-    import matplotlib.gridspec as gridspec
-    gs = gridspec.GridSpec(2, 2, figure=fig, hspace=0.35, wspace=0.25)
-
-    axes_vol = [fig.add_subplot(gs[0, 0]),
-                fig.add_subplot(gs[0, 1]),
-                fig.add_subplot(gs[1, 0])]
-    ax_drift = fig.add_subplot(gs[1, 1])
-
-    classical = volatilities_rolling_30_df["classical_vol"]
     idx = volatilities_rolling_30_df.index
+    fig, (ax_vol, ax_drift) = plt.subplots(2, 1, figsize=(14, 10), sharex=True)
 
-    for ax, (col, label, color) in zip(axes_vol, estimators):
-        if col == "unbiased_realized_vol_sq":
-            series = np.sqrt(volatilities_rolling_30_df[col])
-        else:
-            series = volatilities_rolling_30_df[col]
-
-        # Reference: Classical in black dashed
-        ax.plot(
-            idx, classical,
-            color="black", linestyle="--", linewidth=0.8,
-            alpha=0.7, label="Classical (reference)",
-        )
-        # Estimator
-        ax.plot(
-            idx, series,
-            color=color, linewidth=0.9, alpha=0.8,
-            label=label,
-        )
-        ax.set_xlim(idx[0], idx[-1])
-        style_ax(
-            ax,
-            title=f"{label} vs Classical",
-            ylabel="Volatility (daily)",
-        )
+    ax_vol.plot(
+        idx,
+        volatilities_rolling_30_df["garman_klass_vol"],
+        color="green",
+        linewidth=0.9,
+        alpha=0.8,
+        label="Garman-Klass",
+    )
+    ax_vol.plot(
+        idx,
+        np.sqrt(volatilities_rolling_30_df["unbiased_realized_vol_sq"]),
+        color="red",
+        linewidth=0.9,
+        alpha=0.8,
+        label="Unbiased (eq. 13)",
+    )
+    ax_vol.set_xlim(idx[0], idx[-1])
+    style_ax(ax_vol, title="Rolling Volatility Estimates", ylabel="Volatility (daily)")
 
     # Drift panel
     ax_drift.plot(
         idx,
         volatilities_rolling_30_df["mu_hat"],
-        color="purple", linewidth=0.8, alpha=0.8,
+        color="purple",
+        linewidth=0.8,
+        alpha=0.8,
         label=r"$\hat{\mu}$ (drift)",
     )
     ax_drift.axhline(0, color="gray", linewidth=0.7, linestyle="--")
@@ -478,12 +415,126 @@ def plot_rolling_volatility(
     )
 
     start_date = str(idx[0].date())
-    end_date   = str(idx[-1].date())
+    end_date = str(idx[-1].date())
+    os.makedirs(plot_dir, exist_ok=True)
+    fig.savefig(f"{plot_dir}/rolling_volatility_{ticker}_{start_date}_{end_date}.png")
+    plt.close(fig)
+
+
+def plot_drift_multi_window(
+    data: pd.DataFrame,
+    ticker: str,
+    plot_dir: str,
+) -> None:
+    """
+    Illustrate Var(μ̂_N) = σ²/T by computing the telescoping drift estimator
+    at four rolling window sizes: 30d, 252d, 756d, and ~6 years.
+
+    The 6-year window directly corresponds to the theoretical result from
+    Appendix A (eq. 11): to achieve a 95% CI of ±0.5% precision on μ̂,
+    one needs T ≥ (1.96 × σ / 0.005)² ≈ 6.146 years for σ = 20%.
+
+    Telescoping estimator:  μ̂(t, w) = [log S_t - log S_{t-w}] / w  (daily)
+                            annualised by multiplying by 252.
+
+    The x-axis starts from max_start — the first date at which ALL four
+    window series are simultaneously defined — so no series is clipped.
+
+    The 30d series is plotted with low alpha to show noise structure
+    without overwhelming the more informative longer-window estimates.
+    """
+    log_close = np.log(data["Close"].astype(float).squeeze())
+    log_rets = log_close.diff().dropna()
+    sigma_daily = float(log_rets.std())
+    sigma_ann = sigma_daily * np.sqrt(252)
+
+    # Full-sample telescoping μ (annualised)
+    T_total = len(data) - 1
+    mu_full_daily = (log_close.iloc[-1] - log_close.iloc[0]) / T_total
+    mu_full_ann = float(mu_full_daily * 252)
+
+    # Theoretical minimum window from eq. 11 (Appendix A):
+    # T_years = (1.96 × σ_ann / ε_ann)²  for σ = 0.20, ε ≈ 15.8% → T ≈ 6.146 years
+    # In trading days: w_theory = round(6.146 × 252)
+    w_theory = int(round(6.146 * 252))  # 1549 trading days ≈ 6.146 years
+
+    windows = [
+        (30,       "30d  (1 month)",        "tab:red"),
+        (252,      "252d (1 year)",          "tab:orange"),
+        (w_theory, f"{w_theory}d (~6.1 yr, eq. 11)", "tab:blue"),
+    ]
+
+    # Drop windows that exceed the available history (would produce all-NaN series)
+    n_obs = len(log_close)
+    windows = [(w, label, color) for w, label, color in windows if w < n_obs]
+
+    # μ̂(t, w) = (log S_t - log S_{t-w}) / w × 252  (annualised)
+    drift_series: dict[int, pd.Series] = {
+        w: (log_close.diff(w) / w * 252).rename(f"mu_{w}d") for w, _, _ in windows
+    }
+
+    # Start x-axis from the first date where ALL series are defined
+    max_start = max(s.first_valid_index() for s in drift_series.values())
+    idx = data.index
+    idx_clipped = idx[idx >= max_start]
+
+    # Visual weight: 30d is intentionally faint
+    alphas = {30: 0.20, 252: 0.80, w_theory: 0.95}
+    linewidths = {30: 0.5, 252: 0.9, w_theory: 1.4}
+
+    # ── Console summary ───────────────────────────────────────────────────────
+    print(f"\n--- Drift Noise Decomposition for {ticker} ---")
+    print(f"Full-sample σ_daily = {sigma_daily:.5f}  |  σ_ann = {sigma_ann:.2%}")
+    print(f"Full-sample μ (telescoping) = {mu_full_ann:.2%} / yr")
+    print(f"Theoretical minimum window (eq. 11): {w_theory} trading days\n")
+    print(f"{'Window':<30} | {'T (days)':>8} | {'σ/√T (ann)':>10} | {'95% CI ±':>10}")
+    print("-" * 67)
+    for w, label, _ in windows:
+        theo = sigma_ann / np.sqrt(w)
+        print(f"{label:<30} | {w:>8} | {theo:>9.1%} | ±{1.96 * theo:>8.1%}")
+
+    # ── Figure ────────────────────────────────────────────────────────────────
+    fig, ax = plt.subplots(1, 1, figsize=(14, 6))
+
+    for w, label, color in windows:
+        ax.plot(
+            idx_clipped,
+            drift_series[w].reindex(idx_clipped),
+            color=color,
+            linewidth=linewidths[w],
+            alpha=alphas[w],
+            label=label,
+        )
+
+    ax.axhline(0, color="gray", linewidth=0.7, linestyle="--")
+    ax.axhline(
+        mu_full_ann,
+        color="black",
+        linewidth=1.0,
+        linestyle=":",
+        label=f"Full-sample μ = {mu_full_ann:.1%} / yr",
+    )
+
+    ax.set_xlim(idx_clipped[0], idx_clipped[-1])
+    style_ax(
+        ax,
+        title=(
+            f"{ticker} — Rolling Drift Estimate μ̂ ({len(windows)} window sizes)\n"
+            r"Var($\hat{\mu}_N$) = $\sigma^2$/T  —  "
+            f"green (~6 yr) is the minimum window for ±0.5% precision "
+            r"(Appendix A, eq. 11, $\sigma$ = 20%)"
+        ),
+        ylabel="μ̂ (annualised)",
+    )
+
+    fig.tight_layout()
     os.makedirs(plot_dir, exist_ok=True)
     fig.savefig(
-        f"{plot_dir}/rolling_volatility_{ticker}_{start_date}_{end_date}.png"
+        f"{plot_dir}/drift_window_comparison_{ticker}.png",
+        bbox_inches="tight",
     )
     plt.close(fig)
+    print("Drift window comparison plot saved.")
 
 
 def plot_vrp(realized_vs_implied: pd.DataFrame, ticker: str, plot_dir: str) -> None:
@@ -491,35 +542,24 @@ def plot_vrp(realized_vs_implied: pd.DataFrame, ticker: str, plot_dir: str) -> N
     fig, (ax_impl, ax_vrp) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
     ax_impl.plot(
         realized_vs_implied.index,
-        realized_vs_implied["classical_vol"],
-        label="Realized Vol - Classical",
-        alpha=0.7,
-    )
-    ax_impl.plot(
-        realized_vs_implied.index,
-        realized_vs_implied["parkinson_vol"],
-        label="Realized Vol - Parkinson",
+        realized_vs_implied["garman_klass_vol"],
+        label="Realized Vol — Garman-Klass",
+        color="green",
         alpha=0.7,
     )
     ax_impl.plot(
         realized_vs_implied.index,
         np.sqrt(realized_vs_implied["unbiased_realized_vol_sq"]),
-        label="Realized Vol - Unbiased",
-        alpha=0.7,
+        label="Realized Vol — Unbiased (eq. 13)",
         color="red",
-    )
-    ax_impl.plot(
-        realized_vs_implied.index,
-        realized_vs_implied["garman_klass_vol"],
-        label="Realized Vol - Garman-Klass",
         alpha=0.7,
     )
     ax_impl.plot(
         realized_vs_implied.index,
         realized_vs_implied["implied_vol_daily"],
         label=f"Implied Vol - {ticker} (daily)",
-        alpha=0.9,
-        linestyle="--",
+        alpha=0.7,
+        linestyle="-",
         color="black",
     )
     style_ax(
@@ -579,12 +619,6 @@ def plot_rolling_correlation(
     fig, ax = plt.subplots(figsize=(12, 5))
     all_rolling = pd.DataFrame(
         {
-            "Classical": realized_vs_vix["classical_vol"]
-            .rolling(window)
-            .corr(realized_vs_vix["vix_daily"]),
-            "Parkinson": realized_vs_vix["parkinson_vol"]
-            .rolling(window)
-            .corr(realized_vs_vix["vix_daily"]),
             "Garman-Klass": realized_vs_vix["garman_klass_vol"]
             .rolling(window)
             .corr(realized_vs_vix["vix_daily"]),
@@ -593,11 +627,9 @@ def plot_rolling_correlation(
             .corr(realized_vs_vix["vix_daily"]),
         }
     )
-    linestyles = ["-", "--", "-.", ":"]
+    linestyles = ["-", "--"]
     for col, ls in zip(all_rolling.columns, linestyles):
         ax.plot(all_rolling.index, all_rolling[col], label=col, alpha=0.7, linestyle=ls)
-    global_mean = all_rolling.mean(axis=1)
-    # ax.plot(global_mean.index, global_mean, color="black", linewidth=1.8, linestyle="-",label=f"Global Mean = {global_mean.mean():.2f}")
     ax.axhline(0, color="gray", linestyle="--", linewidth=0.8)
     style_ax(
         ax,
@@ -613,17 +645,20 @@ def plot_cointegration(
     realized_vs_vix: pd.DataFrame, ticker: str, plot_dir: str
 ) -> None:
     """Plot normalized cointegration spreads between each realized vol estimator and VIX."""
-    fig, axes = plt.subplots(3, 1, figsize=(12, 10), sharex=True)
+    fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
     for ax, (col, label) in zip(
         axes,
         [
-            ("classical_vol", "Classical"),
-            ("parkinson_vol", "Parkinson"),
             ("garman_klass_vol", "Garman-Klass"),
+            ("unbiased_vol", "Unbiased"),
         ],
     ):
-        stat, p_value, _ = coint(realized_vs_vix[col], realized_vs_vix["vix_daily"])
-        spread = realized_vs_vix[col] - realized_vs_vix["vix_daily"]
+        if col == "unbiased_vol":
+            series = np.sqrt(realized_vs_vix["unbiased_realized_vol_sq"])
+        else:
+            series = realized_vs_vix[col]
+        stat, p_value, _ = coint(series, realized_vs_vix["vix_daily"])
+        spread = series - realized_vs_vix["vix_daily"]
         spread_norm = (spread - spread.mean()) / spread.std()
         ax.plot(spread_norm.index, spread_norm, linewidth=0.8, color="steelblue")
         ax.axhline(0, color="gray", linestyle="--", linewidth=0.8)
@@ -870,8 +905,12 @@ def plot_regressions(
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
 
     for ax, xcol, xlabel in [
-        (ax1, "vix_changes",         r"$\Delta$VIX (daily units)"),
-        (ax2, "realized_vol_lagged", r"$\hat{\sigma}_{t-1}^{5d}$ — Lagged 5-day Realized Vol"),
+        (ax1, "vix_changes", r"$\Delta$VIX (daily units)"),
+        (
+            ax2,
+            "realized_vol_lagged",
+            r"$\hat{\sigma}_{t-1}^{5d}$ — Lagged 5-day Realized Vol",
+        ),
     ]:
         x = reg_data[xcol].values
         y = reg_data["spx_returns"].values
@@ -939,18 +978,16 @@ def plot_correlation_heatmap(
     """
     import seaborn as sns
 
-    cols = ["classical_vol", "parkinson_vol", "garman_klass_vol", "vix_daily"]
-    labels = ["Classical", "Parkinson", "Garman-Klass", "VIX"]
+    df_corr = pd.DataFrame(
+        {
+            "Garman-Klass": realized_vs_vix["garman_klass_vol"],
+            "Unbiased": np.sqrt(realized_vs_vix["unbiased_realized_vol_sq"]),
+            "VIX": realized_vs_vix["vix_daily"],
+        }
+    )
+    corr = df_corr.corr()
 
-    df_corr = realized_vs_vix[cols].copy()
-    df_corr["unbiased_vol"] = np.sqrt(realized_vs_vix["unbiased_realized_vol_sq"])
-    cols_full = cols + ["unbiased_vol"]
-    labels_full = labels + ["Unbiased"]
-    corr = df_corr[cols_full].corr()
-    corr.index = labels_full
-    corr.columns = labels_full
-
-    fig, ax = plt.subplots(figsize=(9, 7))
+    fig, ax = plt.subplots(figsize=(6, 5))
     sns.heatmap(
         corr,
         ax=ax,
@@ -983,8 +1020,6 @@ def _print_annualized_volatilities(
     in both daily and annualized (×sqrt(252)) units.
     """
     daily = {
-        "Classical": vols["classical_vol"].values[0],
-        "Parkinson": vols["parkinson_vol"].values[0],
         "Garman-Klass": vols["garman_klass_vol"].values[0],
         "Unbiased": np.sqrt(max(vols["unbiased_realized_vol_sq"].values[0], 0)),
     }
@@ -1011,10 +1046,9 @@ def _print_vix_results(VIX_hat: float, vix_market: float) -> None:
 
 def _print_correlation_matrix(realized_vs_vix: pd.DataFrame) -> None:
     """Print correlation matrix between realized vol estimators and VIX."""
-    corr_matrix = realized_vs_vix[
-        ["classical_vol", "parkinson_vol", "garman_klass_vol", "vix_daily"]
-    ].corr()
-    print(corr_matrix)
+    df_print = realized_vs_vix[["garman_klass_vol", "vix_daily"]].copy()
+    df_print["unbiased_vol"] = np.sqrt(realized_vs_vix["unbiased_realized_vol_sq"])
+    print(df_print.corr())
 
 
 # ─── Entrypoint ───────────────────────────────────────────────────────────────
@@ -1039,6 +1073,7 @@ def main(
     volatilities_df = compute_rolling_volatilities(data, window=30)
     realized_vs_implied = merge_implied_vol(volatilities_df, ticker)
     plot_rolling_volatility(volatilities_df, ticker, window=30, plot_dir=plot_dir)
+    plot_drift_multi_window(data, ticker, plot_dir)
     plot_vrp(realized_vs_implied, ticker, plot_dir)
 
     # --- Point 4 + 5: VIX estimation ---
@@ -1051,7 +1086,7 @@ def main(
     )
     VIX_hat = estimate_vix(puts_otm, calls_otm, r, T)
     _print_vix_results(VIX_hat, vix_market)
-    plot_vix_bar(VIX_hat, vix_market, plot_dir, date=vix_date)
+    # plot_vix_bar(VIX_hat, vix_market, plot_dir, date=vix_date)
 
     # --- Point 6: Realized vol vs VIX ---
     realized_vs_vix = merge_vix(volatilities_df, start_date, end_date)
@@ -1059,7 +1094,7 @@ def main(
     plot_vix_vs_realized(realized_vs_vix, ticker, plot_dir)
     plot_rolling_correlation(realized_vs_vix, ticker, window=252, plot_dir=plot_dir)
     plot_cointegration(realized_vs_vix, ticker, plot_dir)
-    plot_correlation_heatmap(realized_vs_vix, ticker, plot_dir)
+    # plot_correlation_heatmap(realized_vs_vix, ticker, plot_dir)
 
     # --- Point 7: Regression analysis ---
     reg_data = compute_regression_data(start_date, end_date, realized_vs_vix)
