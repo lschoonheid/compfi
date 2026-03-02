@@ -1,3 +1,4 @@
+# Julia Rotko (13603655), Matteo Postiferi (16390288), Laszlo Schoonheid (11642610)
 import os
 import argparse
 import numpy as np
@@ -60,11 +61,15 @@ SECONDS_IN_DAY = 24 * 60 * 60
 
 def log_returns(prices: Prices) -> npt.NDArray[np.float64]:
     """Log returns from closing prices."""
-    values: npt.NDArray[np.float64] = prices.values.flatten()  # pyright: ignore[reportAttributeAccessIssue]
+    values: npt.NDArray[np.float64] = (
+        prices.values.flatten()
+    )  # pyright: ignore[reportAttributeAccessIssue]
     return np.log(values[1:] / values[:-1])
 
 
-def get_T(prices: Prices, times: None | Prices, include_non_trading_days: bool = False) -> int:
+def get_T(
+    prices: Prices, times: None | Prices, include_non_trading_days: bool = False
+) -> int:
     """Number of days in the sample."""
     if times is None:
         return len(prices) - 1
@@ -73,7 +78,9 @@ def get_T(prices: Prices, times: None | Prices, include_non_trading_days: bool =
     return len(times) - 1
 
 
-def get_dt(times: None | Prices, include_non_trading_days: bool = False) -> npt.NDArray[np.float64] | float:
+def get_dt(
+    times: None | Prices, include_non_trading_days: bool = False
+) -> npt.NDArray[np.float64] | float:
     if times is None:
         return 1
     if include_non_trading_days:
@@ -105,7 +112,9 @@ def mu_hat(prices: Prices, times: Prices | None = None) -> float:
     return mean_drift_estimator(prices, times)
 
 
-def unbiased_realized_volatility_estimator(prices: Prices, times: Prices | None = None) -> float:
+def unbiased_realized_volatility_estimator(
+    prices: Prices, times: Prices | None = None
+) -> float:
     N = len(prices)
     mu_hat_sq = mu_hat(prices, times=times) ** 2
     T = get_T(prices, times)
@@ -132,7 +141,9 @@ def get_volatilities(data: pd.DataFrame) -> pd.DataFrame:
 
     mu_hat_N_val = mu_hat(closing, times=times)
     sigma_hat_sq_N = unbiased_realized_volatility_estimator(closing, times=times)
-    sigma_garman_klass = garman_klass_estimator(high, low, opening, closing, times=times)
+    sigma_garman_klass = garman_klass_estimator(
+        high, low, opening, closing, times=times
+    )
     return pd.DataFrame(
         {
             "mu_hat": mu_hat_N_val,
@@ -171,7 +182,9 @@ def plot_ticker(
         return
 
     os.makedirs(plot_dir, exist_ok=True)
-    fig.savefig(f"{plot_dir}/{price_type.lower()}_price_{ticker}_{start_date}_{end_date}.png")
+    fig.savefig(
+        f"{plot_dir}/{price_type.lower()}_price_{ticker}_{start_date}_{end_date}.png"
+    )
     plt.close(fig)
 
 
@@ -199,7 +212,9 @@ def load_spx_vix_data(
     return S0, F0, vix_market, r, T
 
 
-def load_options(puts_path: str, calls_path: str, F0: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+def load_options(
+    puts_path: str, calls_path: str, F0: float
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Load puts/calls CSVs, filter OTM, compute midquote, drop illiquid."""
     puts = pd.read_csv(puts_path)
     calls = pd.read_csv(calls_path)
@@ -210,18 +225,32 @@ def load_options(puts_path: str, calls_path: str, F0: float) -> tuple[pd.DataFra
     puts_otm["mid"] = (puts_otm["bid"] + puts_otm["ask"]) / 2
     calls_otm["mid"] = (calls_otm["bid"] + calls_otm["ask"]) / 2
 
-    puts_otm = puts_otm[puts_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
-    calls_otm = calls_otm[calls_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
+    puts_otm = (
+        puts_otm[puts_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
+    )
+    calls_otm = (
+        calls_otm[calls_otm["bid"] > 0].sort_values("strike").reset_index(drop=True)
+    )
 
     return puts_otm, calls_otm
 
 
-def estimate_vix(puts_otm: pd.DataFrame, calls_otm: pd.DataFrame, r: float, T: float) -> float:
+def estimate_vix(
+    puts_otm: pd.DataFrame, calls_otm: pd.DataFrame, r: float, T: float
+) -> float:
     """VIX estimate from OTM puts and calls (eq. 18)."""
-    K_p: npt.NDArray[np.float64] = puts_otm["strike"].values  # pyright: ignore[reportAssignmentType]
-    P: npt.NDArray[np.float64] = puts_otm["mid"].values  # pyright: ignore[reportAssignmentType]
-    K_c: npt.NDArray[np.float64] = calls_otm["strike"].values  # pyright: ignore[reportAssignmentType]
-    C: npt.NDArray[np.float64] = calls_otm["mid"].values  # pyright: ignore[reportAssignmentType]
+    K_p: npt.NDArray[np.float64] = puts_otm[
+        "strike"
+    ].values  # pyright: ignore[reportAssignmentType]
+    P: npt.NDArray[np.float64] = puts_otm[
+        "mid"
+    ].values  # pyright: ignore[reportAssignmentType]
+    K_c: npt.NDArray[np.float64] = calls_otm[
+        "strike"
+    ].values  # pyright: ignore[reportAssignmentType]
+    C: npt.NDArray[np.float64] = calls_otm[
+        "mid"
+    ].values  # pyright: ignore[reportAssignmentType]
 
     puts_sum = float(np.sum(P[:-1] * (1.0 / K_p[:-1] - 1.0 / K_p[1:])))
     K_c_prev = np.concatenate([[K_p[-1]], K_c[:-1]])
@@ -231,7 +260,9 @@ def estimate_vix(puts_otm: pd.DataFrame, calls_otm: pd.DataFrame, r: float, T: f
     return 100.0 * math.sqrt(VIX2_hat)
 
 
-def plot_vix_vs_realized(realized_vs_vix: pd.DataFrame, ticker: str, plot_dir: str) -> None:
+def plot_vix_vs_realized(
+    realized_vs_vix: pd.DataFrame, ticker: str, plot_dir: str
+) -> None:
     """1×2 grid: each panel shows one realized vol estimator vs VIX."""
     estimators = [
         ("garman_klass_vol", "Garman-Klass", "green"),
@@ -277,7 +308,9 @@ def plot_vix_vs_realized(realized_vs_vix: pd.DataFrame, ticker: str, plot_dir: s
         fontweight="bold",
     )
     fig.tight_layout()
-    fig.savefig(f"{plot_dir}/vix_vs_realized_volatility_{ticker}_{start_date}_{end_date}.png")
+    fig.savefig(
+        f"{plot_dir}/vix_vs_realized_volatility_{ticker}_{start_date}_{end_date}.png"
+    )
     plt.close(fig)
     print("VIX vs Realized Volatility plot saved.")
 
@@ -368,94 +401,6 @@ def plot_rolling_volatility(
     plt.close(fig)
 
 
-def plot_drift_multi_window(
-    data: pd.DataFrame,
-    ticker: str,
-    plot_dir: str,
-) -> None:
-    """Rolling telescoping drift μ̂(t,w) for 30d, 252d, and ~6yr windows."""
-    log_close = np.log(data["Close"].astype(float).squeeze())  # pyright: ignore[reportArgumentType, reportCallIssue]
-    log_rets = log_close.diff().dropna()
-    sigma_daily = float(log_rets.std())
-    sigma_ann = sigma_daily * np.sqrt(252)
-
-    T_total = len(data) - 1
-    mu_full_daily = (log_close.iloc[-1] - log_close.iloc[0]) / T_total
-    mu_full_ann = float(mu_full_daily * 252)
-
-    # Minimum window for ±0.5% precision on μ̂ (Appendix A, eq. 11), σ=20%
-    w_theory = int(round(6.146 * 252))  # 1549 trading days ≈ 6.146 years
-
-    windows = [
-        (30, "30d  (1 month)", "tab:red"),
-        (252, "252d (1 year)", "tab:orange"),
-        (w_theory, f"{w_theory}d (~6.1 yr, eq. 11)", "tab:blue"),
-    ]
-
-    n_obs = len(log_close)
-    windows = [(w, label, color) for w, label, color in windows if w < n_obs]
-
-    drift_series: dict[int, pd.Series] = {w: (log_close.diff(w) / w * 252).rename(f"mu_{w}d") for w, _, _ in windows}
-
-    max_start = max(s.first_valid_index() for s in drift_series.values())  # pyright: ignore[reportArgumentType]
-    idx = data.index
-    idx_clipped = idx[idx >= max_start]
-
-    alphas = {30: 0.20, 252: 0.80, w_theory: 0.95}
-    linewidths = {30: 0.5, 252: 0.9, w_theory: 1.4}
-
-    print(f"\n--- Drift Noise Decomposition for {ticker} ---")
-    print(f"σ_daily={sigma_daily:.5f}, σ_ann={sigma_ann:.2%}, μ_full={mu_full_ann:.2%}/yr")
-    print(f"Theoretical minimum window (eq. 11): {w_theory} trading days\n")
-    print(f"{'Window':<30} | {'T (days)':>8} | {'σ/√T (ann)':>10} | {'95% CI ±':>10}")
-    print("-" * 67)
-    for w, label, _ in windows:
-        theo = sigma_ann / np.sqrt(w)
-        print(f"{label:<30} | {w:>8} | {theo:>9.1%} | ±{1.96 * theo:>8.1%}")
-
-    fig, ax = plt.subplots(1, 1, figsize=(14, 6))
-
-    for w, label, color in windows:
-        ax.plot(
-            idx_clipped,
-            drift_series[w].reindex(idx_clipped),
-            color=color,
-            linewidth=linewidths[w],
-            alpha=alphas[w],
-            label=label,
-        )
-
-    ax.axhline(0, color="gray", linewidth=0.7, linestyle="--")
-    ax.axhline(
-        mu_full_ann,
-        color="black",
-        linewidth=1.0,
-        linestyle=":",
-        label=f"Full-sample μ = {mu_full_ann:.1%} / yr",
-    )
-
-    ax.set_xlim(idx_clipped[0], idx_clipped[-1])
-    style_ax(
-        ax,
-        title=(
-            f"{ticker} — Rolling Drift Estimate μ̂ ({len(windows)} window sizes)\n"
-            r"Var($\hat{\mu}_N$) = $\sigma^2$/T  —  "
-            f"green (~6 yr) is the minimum window for ±0.5% precision "
-            r"(Appendix A, eq. 11, $\sigma$ = 20%)"
-        ),
-        ylabel="μ̂ (annualised)",
-    )
-
-    fig.tight_layout()
-    os.makedirs(plot_dir, exist_ok=True)
-    fig.savefig(
-        f"{plot_dir}/drift_window_comparison_{ticker}.png",
-        bbox_inches="tight",
-    )
-    plt.close(fig)
-    print("Drift window comparison plot saved.")
-
-
 def plot_vrp(realized_vs_implied: pd.DataFrame, ticker: str, plot_dir: str) -> None:
     """Realized vs implied vol and VRP in stacked panels."""
     fig, (ax_impl, ax_vrp) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
@@ -522,19 +467,25 @@ def plot_vrp(realized_vs_implied: pd.DataFrame, ticker: str, plot_dir: str) -> N
         linewidth=1.2,
         label=f"Mean VRP = {mean_vrp:.4f}",
     )
-    style_ax(ax_vrp, title=f"{ticker} Volatility Risk Premium (VRP)", ylabel="VRP (daily)")
+    style_ax(
+        ax_vrp, title=f"{ticker} Volatility Risk Premium (VRP)", ylabel="VRP (daily)"
+    )
     start_date = str(realized_vs_implied.index[0].date())
     end_date = str(realized_vs_implied.index[-1].date())
     fig.savefig(f"{plot_dir}/vrp_{ticker}_{start_date}_{end_date}.png")
     plt.close(fig)
 
 
-def plot_rolling_correlation(realized_vs_vix: pd.DataFrame, ticker: str, window: int, plot_dir: str) -> None:
+def plot_rolling_correlation(
+    realized_vs_vix: pd.DataFrame, ticker: str, window: int, plot_dir: str
+) -> None:
     """Rolling correlation between realized vol estimators and VIX."""
     fig, ax = plt.subplots(figsize=(12, 5))
     all_rolling = pd.DataFrame(
         {
-            "Garman-Klass": realized_vs_vix["garman_klass_vol"].rolling(window).corr(realized_vs_vix["vix_daily"]),
+            "Garman-Klass": realized_vs_vix["garman_klass_vol"]
+            .rolling(window)
+            .corr(realized_vs_vix["vix_daily"]),
             "Unbiased": np.sqrt(realized_vs_vix["unbiased_realized_vol_sq"])
             .rolling(window)  # pyright: ignore[reportAttributeAccessIssue]
             .corr(realized_vs_vix["vix_daily"]),
@@ -554,7 +505,9 @@ def plot_rolling_correlation(realized_vs_vix: pd.DataFrame, ticker: str, window:
     plt.close(fig)
 
 
-def plot_cointegration(realized_vs_vix: pd.DataFrame, ticker: str, plot_dir: str) -> None:
+def plot_cointegration(
+    realized_vs_vix: pd.DataFrame, ticker: str, plot_dir: str
+) -> None:
     """Normalized cointegration spreads between realized vol estimators and VIX."""
     fig, axes = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
     for ax, (col, label) in zip(
@@ -609,8 +562,12 @@ def _plot_regression_data(
 
     vix_ch = reg_data["vix_changes"]
     ax_vix.plot(vix_ch.index, vix_ch, color="black", linewidth=0.9, label="VIX Δ")
-    ax_vix.fill_between(vix_ch.index, vix_ch, 0, where=(vix_ch >= 0), color="red", alpha=0.25)
-    ax_vix.fill_between(vix_ch.index, vix_ch, 0, where=(vix_ch < 0), color="green", alpha=0.25)
+    ax_vix.fill_between(
+        vix_ch.index, vix_ch, 0, where=(vix_ch >= 0), color="red", alpha=0.25
+    )
+    ax_vix.fill_between(
+        vix_ch.index, vix_ch, 0, where=(vix_ch < 0), color="green", alpha=0.25
+    )
     ax_vix.axhline(0, color="gray", linewidth=0.7, linestyle="--")
     style_ax(ax_vix, title="VIX Daily Changes (Δ Close)", ylabel="ΔVIX")
 
@@ -648,13 +605,17 @@ def _clear_plots(plot_dir: str) -> None:
                 os.remove(os.path.join(plot_dir, f))
 
 
-def _plot_price_series(data: pd.DataFrame, ticker: str, start_date: str, end_date: str, plot_dir: str) -> None:
+def _plot_price_series(
+    data: pd.DataFrame, ticker: str, start_date: str, end_date: str, plot_dir: str
+) -> None:
     """Plot high, low, open, close price series."""
     for price_type, series in zip(
         ["high", "low", "opening", "closing"],
         [data["High"], data["Low"], data["Open"], data["Close"]],
     ):
-        plot_ticker(series.astype(float), ticker, price_type, start_date, end_date, plot_dir)
+        plot_ticker(
+            series.astype(float), ticker, price_type, start_date, end_date, plot_dir
+        )
 
 
 # ─── Data pipeline ────────────────────────────────────────────────────────────
@@ -664,7 +625,9 @@ def compute_rolling_volatilities(data: pd.DataFrame, window: int = 30) -> pd.Dat
     """Rolling volatility estimates over a sliding window."""
     volatilities_rolling_30 = [
         get_volatilities(data.iloc[i : i + window])
-        for i in tqdm(range(len(data) - window), desc="Calculating rolling volatilities")
+        for i in tqdm(
+            range(len(data) - window), desc="Calculating rolling volatilities"
+        )
     ]
     return pd.concat(volatilities_rolling_30)
 
@@ -672,13 +635,22 @@ def compute_rolling_volatilities(data: pd.DataFrame, window: int = 30) -> pd.Dat
 def merge_implied_vol(volatilities_df: pd.DataFrame, ticker: str) -> pd.DataFrame:
     """Merge rolling volatilities with skfolio implied vol; adds implied_vol_daily and VRP."""
     implied_vol = load_sp500_implied_vol_dataset()
-    realized_vs_implied = pd.concat([volatilities_df, implied_vol], axis=1, join="inner")
-    realized_vs_implied["implied_vol_daily"] = realized_vs_implied[ticker] / np.sqrt(252)
-    realized_vs_implied["VRP"] = realized_vs_implied["implied_vol_daily"] - realized_vs_implied[DEFAULT_VRP_ESTIMATOR]
+    realized_vs_implied = pd.concat(
+        [volatilities_df, implied_vol], axis=1, join="inner"
+    )
+    realized_vs_implied["implied_vol_daily"] = realized_vs_implied[ticker] / np.sqrt(
+        252
+    )
+    realized_vs_implied["VRP"] = (
+        realized_vs_implied["implied_vol_daily"]
+        - realized_vs_implied[DEFAULT_VRP_ESTIMATOR]
+    )
     return realized_vs_implied
 
 
-def merge_vix(volatilities_df: pd.DataFrame, start_date: str, end_date: str) -> pd.DataFrame:
+def merge_vix(
+    volatilities_df: pd.DataFrame, start_date: str, end_date: str
+) -> pd.DataFrame:
     """Fetch VIX and merge with rolling volatilities; adds vix_daily column."""
     vix_data = fetch_vix_close(start_date, end_date)
     realized_vs_vix = pd.merge(
@@ -699,11 +671,15 @@ def compute_regression_data(
 ) -> pd.DataFrame:
     """Build regression dataset: spx_returns, vix_changes, realized_vol_changes."""
     spx = fetch_spx_close(start_date, end_date)
-    spx_returns = np.log(spx["Close"] / spx["Close"].shift(1)).rename(  # pyright: ignore[reportAttributeAccessIssue]
+    spx_returns = np.log(
+        spx["Close"] / spx["Close"].shift(1)
+    ).rename(  # pyright: ignore[reportAttributeAccessIssue]
         "spx_returns"
     )
 
-    realized_vol_changes = realized_vs_vix["garman_klass_vol"].diff().rename("realized_vol_changes")
+    realized_vol_changes = (
+        realized_vs_vix["garman_klass_vol"].diff().rename("realized_vol_changes")
+    )
 
     vix_changes = realized_vs_vix["vix_daily"].diff().rename("vix_changes")
 
@@ -750,8 +726,12 @@ def plot_regressions(
             r"$\Delta\hat{\sigma}_t$ — Garman-Klass contemporaneous change",
         ),
     ]:
-        x: npt.NDArray[np.float64] = reg_data[xcol].values  # pyright: ignore[reportAssignmentType]
-        y: npt.NDArray[np.float64] = reg_data["spx_returns"].values  # pyright: ignore[reportAssignmentType]
+        x: npt.NDArray[np.float64] = reg_data[
+            xcol
+        ].values  # pyright: ignore[reportAssignmentType]
+        y: npt.NDArray[np.float64] = reg_data[
+            "spx_returns"
+        ].values  # pyright: ignore[reportAssignmentType]
 
         ax.scatter(x, y, alpha=0.2, s=6, color="steelblue")
 
@@ -853,17 +833,30 @@ def _print_annualized_volatilities(
     print(f"\n--- Volatility Estimators for {ticker} (full sample) ---")
     for name, val in daily.items():
         print(f"{name}: daily={val:.5f}, ann={val * np.sqrt(252):.2%}")
-    print(f"Drift (mu_hat): {vols['mu_hat'].values[0]:.5f} daily " f"= {vols['mu_hat'].values[0] * 252:.2%} annualized")
+    print(
+        f"Drift (mu_hat): {vols['mu_hat'].values[0]:.5f} daily "
+        f"= {vols['mu_hat'].values[0] * 252:.2%} annualized"
+    )
 
 
 def _print_overnight_intraday_vol(data: pd.DataFrame, ticker: str) -> None:
     """Overnight vs intraday volatility decomposition (annualised)."""
-    close: Prices = data["Close"].astype(float).squeeze()  # pyright: ignore[reportAssignmentType]
-    open_: Prices = data["Open"].astype(float).squeeze()  # pyright: ignore[reportAssignmentType]
+    close: Prices = (
+        data["Close"].astype(float).squeeze()
+    )  # pyright: ignore[reportAssignmentType]
+    open_: Prices = (
+        data["Open"].astype(float).squeeze()
+    )  # pyright: ignore[reportAssignmentType]
 
-    overnight = np.log(open_ / close.shift(1)).dropna()  # pyright: ignore[reportAttributeAccessIssue]
-    intraday = np.log(close / open_).dropna()  # pyright: ignore[reportAttributeAccessIssue]
-    cc = np.log(close / close.shift(1)).dropna()  # pyright: ignore[reportAttributeAccessIssue]
+    overnight = np.log(
+        open_ / close.shift(1)
+    ).dropna()  # pyright: ignore[reportAttributeAccessIssue]
+    intraday = np.log(
+        close / open_
+    ).dropna()  # pyright: ignore[reportAttributeAccessIssue]
+    cc = np.log(
+        close / close.shift(1)
+    ).dropna()  # pyright: ignore[reportAttributeAccessIssue]
 
     ov_ann = overnight.std() * np.sqrt(252)
     id_ann = intraday.std() * np.sqrt(252)
@@ -916,7 +909,6 @@ def main(
     volatilities_df = compute_rolling_volatilities(data, window=30)
     realized_vs_implied = merge_implied_vol(volatilities_df, ticker)
     plot_rolling_volatility(volatilities_df, ticker, window=30, plot_dir=plot_dir)
-    plot_drift_multi_window(data, ticker, plot_dir)
     plot_vrp(realized_vs_implied, ticker, plot_dir)
 
     # --- Point 4 + 5: VIX estimation ---
