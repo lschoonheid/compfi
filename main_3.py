@@ -3,14 +3,6 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from scipy.stats import norm
-from scipy.optimize import minimize_scalar
-from scipy.linalg import lstsq
-
-import os
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-from scipy.stats import norm
 
 plt.style.use("seaborn-v0_8-whitegrid")
 plt.rcParams.update(
@@ -67,12 +59,17 @@ def load_and_clean_options(path: str) -> pd.DataFrame:
     n_before_iv = len(df)
     df = df[df["impl_volatility"].notna() & (df["impl_volatility"] > 0)].copy()
     n_after_iv = len(df)
-    print(f"Rows after removing invalid IV: {n_after_iv}  " f"(dropped {n_before_iv - n_after_iv})")
+    print(
+        f"Rows after removing invalid IV: {n_after_iv}  "
+        f"(dropped {n_before_iv - n_after_iv})"
+    )
 
     # ── Required reporting ────────────────────────────────────────────────────
     print(f"\n--- Step 1 Report ---")
     print(f"Raw rows:               {n_raw}")
-    print(f"After calls filter:     {n_calls}  " f"(dropped {n_raw - n_calls} puts/other)")
+    print(
+        f"After calls filter:     {n_calls}  " f"(dropped {n_raw - n_calls} puts/other)"
+    )
     print(f"After IV filter:        {n_after_iv}")
     print(f"Unique trading dates:   {df['date'].nunique()}")
     print(f"Unique expiries:        {df['exdate'].nunique()}")
@@ -201,11 +198,221 @@ def load_spx_and_merge(df: pd.DataFrame, plot_dir: str) -> pd.DataFrame:
     ax2.set_ylabel("Index Points")
     ax2.grid(alpha=0.4)
 
-    fig.suptitle("SPX Underlying Series — February 2023", fontsize=14, fontweight="bold")
+    fig.suptitle(
+        "SPX Underlying Series — February 2023", fontsize=14, fontweight="bold"
+    )
     fig.tight_layout()
     fig.savefig(f"{plot_dir}/spx_series.png", bbox_inches="tight")
     plt.close(fig)
     print("SPX plot saved.")
+
+    return df
+
+
+# ─── Step 4: NSS daily risk-free curve stripping ─────────────────────────────
+
+_TREASURY_URL = (
+    "https://home.treasury.gov/resource-center/data-chart-center/"
+    "interest-rates/daily-treasury-rate-archives/"
+    "par-yield-curve-rates-2020-2023.csv"
+)
+_TREASURY_COLS = [
+    "1 mo",
+    "2 mo",
+    "3 mo",
+    "6 mo",
+    "1 yr",
+    "2 yr",
+    "3 yr",
+    "5 yr",
+    "7 yr",
+    "10 yr",
+    "20 yr",
+    "30 yr",
+]
+_TENORS = [1 / 12, 2 / 12, 3 / 12, 6 / 12, 1, 2, 3, 5, 7, 10, 20, 30]
+
+
+def _nss_g1(tau: np.ndarray, lam: float) -> np.ndarray:
+    """g1(tau, lam) = (1 - exp(-tau/lam)) / (tau/lam); limit 1.0 at tau=0."""
+    x = tau / lam
+    return np.where(x < 1e-8, 1.0, (1.0 - np.exp(-x)) / x)
+
+
+def _nss_g2(tau: np.ndarray, lam: float) -> np.ndarray:
+    """g2(tau, lam) = g1 - exp(-tau/lam); limit 0.0 at tau=0."""
+    x = tau / lam
+    return np.where(x < 1e-8, 0.0, (1.0 - np.exp(-x)) / x - np.exp(-x))
+
+
+def regressor_matrix(m: np.ndarray, tau1: float, tau2: float) -> np.ndarray:
+    """NSS design matrix of shape (len(m), 4): [1, g1(tau1), g2(tau1), g2(tau2)]."""
+    return np.column_stack(
+        [
+            np.ones(len(m)),
+            _nss_g1(m, tau1),
+            _nss_g2(m, tau1),
+            _nss_g2(m, tau2),
+        ]
+    )
+
+
+def fit_nss_date(
+    y_obs: np.ndarray,
+    tenors: np.ndarray,
+    tau1_grid: np.ndarray,
+    tau2_grid: np.ndarray,
+) -> tuple[np.ndarray, float, float]:
+    """Grid search over (tau1, tau2) to minimise OLS SSE. Returns (beta, tau1_best, tau2_best)."""
+    valid = np.isfinite(y_obs)
+    m_v, y_v = tenors[valid], y_obs[valid]
+
+    best_sse = np.inf
+    best_beta = np.zeros(4)
+    best_tau1, best_tau2 = tau1_grid[0], tau2_grid[-1]
+
+    for tau1 in tau1_grid:
+        for tau2 in tau2_grid:
+            if tau2 < tau1:
+                continue
+            X = regressor_matrix(m_v, tau1, tau2)
+            beta, _, _, _ = np.linalg.lstsq(X, y_v, rcond=None)
+            sse = float(np.sum((y_v - X @ beta) ** 2))
+            if sse < best_sse:
+                best_sse = sse
+                best_beta = beta
+                best_tau1, best_tau2 = tau1, tau2
+
+    return best_beta, best_tau1, best_tau2
+
+
+def eval_nss(tau: float, beta: np.ndarray, tau1: float, tau2: float) -> float:
+    """Evaluate fitted NSS yield at a single maturity tau."""
+    return float(regressor_matrix(np.array([max(tau, 1e-8)]), tau1, tau2) @ beta)
+
+
+def load_treasury_yields(option_dates: pd.DatetimeIndex) -> pd.DataFrame:
+    """
+    Download US Treasury par yields, convert to decimals, forward-fill to
+    option trading dates. Returns DataFrame indexed by option dates with
+    columns = _TENORS (floats).
+    """
+    tsy = pd.read_csv(_TREASURY_URL)
+    tsy["date"] = pd.to_datetime(tsy["date"], format="%m/%d/%Y").dt.normalize()
+    for col in _TREASURY_COLS:
+        tsy[col] = pd.to_numeric(tsy[col], errors="coerce") / 100.0
+    tsy = (
+        tsy.dropna(subset=_TREASURY_COLS, how="all")
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
+
+    tsy_slim = tsy[["date"] + _TREASURY_COLS].copy()
+    tsy_slim.columns = ["date"] + _TENORS  # type: ignore[assignment]
+
+    opt_df = pd.DataFrame({"date": pd.DatetimeIndex(option_dates)})
+    aligned = pd.merge_asof(opt_df, tsy_slim, on="date", direction="backward")
+
+    # If any option date precedes all Treasury dates, fill from earliest row
+    if aligned[_TENORS[0]].isna().any():
+        earliest = tsy_slim.iloc[0]
+        for col in _TENORS:
+            aligned[col] = aligned[col].fillna(earliest[col])
+
+    return aligned.set_index("date")
+
+
+def strip_nss_and_attach(df: pd.DataFrame, plot_dir: str) -> pd.DataFrame:
+    """Calibrate daily NSS curves and attach r (cc zero rate), P, F to the option panel."""
+    option_dates = pd.DatetimeIndex(sorted(df["date"].unique()))
+    tenors_arr = np.array(_TENORS)
+
+    # Step 4A
+    yields_df = load_treasury_yields(option_dates)
+
+    tau1_grid = np.linspace(0.1, 5.0, 25)
+    tau2_grid = np.linspace(0.1, 10.0, 25)
+
+    # Step 4C: one NSS calibration per trading date
+    nss_params: dict = {}
+    for date in option_dates:
+        y_obs = yields_df.loc[date, _TENORS].values.astype(float)
+        beta, tau1_best, tau2_best = fit_nss_date(
+            y_obs, tenors_arr, tau1_grid, tau2_grid
+        )
+        nss_params[date] = (beta, tau1_best, tau2_best)
+
+    print(f"\n--- Step 4 Report ---")
+    print(f"NSS calibrated for {len(nss_params)} trading dates.")
+
+    # Steps 4D + 4E: vectorised evaluation per date
+    df = df.copy()
+    df["r"] = np.nan
+    df["P"] = np.nan
+    df["F"] = np.nan
+
+    for date in option_dates:
+        mask = df["date"] == date
+        beta, tau1, tau2 = nss_params[date]
+        taus = np.maximum(df.loc[mask, "tau"].values.astype(float), 1 / 365)
+        X = regressor_matrix(taus, tau1, tau2)
+        y_hats = X @ beta
+        rts = 2 * np.log(1 + y_hats / 2)  # par → continuously compounded
+        Pts = np.exp(-rts * taus)
+        Fts = df.loc[mask, "S"].values.astype(float) * np.exp(rts * taus)
+        df.loc[mask, "r"] = rts
+        df.loc[mask, "P"] = Pts
+        df.loc[mask, "F"] = Fts
+
+    # Required reporting
+    r_s = df["r"].dropna()
+    print(f"\nSummary of r (cc zero rate):")
+    print(
+        f"  min={r_s.min():.4f},  25th={r_s.quantile(0.25):.4f},  "
+        f"median={r_s.median():.4f},  75th={r_s.quantile(0.75):.4f},  max={r_s.max():.4f}"
+    )
+    n_finite = int(df[["r", "P"]].notna().all(axis=1).sum())
+    print(f"Rows with finite r and P: {n_finite} / {len(df)}")
+    n_neg = int((df["r"] <= 0).sum())
+    if n_neg > 0:
+        print(f"WARNING: {n_neg} rows with r <= 0")
+    else:
+        print("All r values are positive.")
+
+    # Plot NSS curve for last trading date (2023-02-28)
+    last_date = option_dates[-1]
+    beta_last, tau1_last, tau2_last = nss_params[last_date]
+
+    tau_plot = np.linspace(1 / 365, 30.0, 500)
+    y_plot = regressor_matrix(tau_plot, tau1_last, tau2_last) @ beta_last
+    r_plot = 2 * np.log(1 + y_plot / 2) * 100  # % zero rate
+
+    y_obs_last = yields_df.loc[last_date, _TENORS].values.astype(float)
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.plot(
+        tau_plot, r_plot, color="steelblue", linewidth=1.8, label="NSS fitted zero rate"
+    )
+    ax.scatter(
+        tenors_arr,
+        y_obs_last * 100,
+        color="tomato",
+        s=55,
+        zorder=5,
+        label="Treasury par yields",
+    )
+    ax.set_title("NSS Fitted Zero-Rate Curve — 2023-02-28")
+    ax.set_xlabel("Maturity tau (years)")
+    ax.set_ylabel("Zero rate r_t(tau) (%)")
+    # ax.set_xlim(0, 2)
+    ax.legend()
+    ax.grid(alpha=0.4)
+    fig.tight_layout()
+    os.makedirs(plot_dir, exist_ok=True)
+    fig.savefig(f"{plot_dir}/nss_curve_20230228.png", bbox_inches="tight")
+    plt.close(fig)
+    print("NSS curve plot saved.")
+    print(sorted(df["date"].unique()))
 
     return df
 
@@ -224,6 +431,8 @@ def main():
     df = compute_delta_V(df)
     # Step 3
     df = load_spx_and_merge(df, DEFAULT_PLOT_DIR)
+    # Step 4
+    df = strip_nss_and_attach(df, DEFAULT_PLOT_DIR)
 
 
 if __name__ == "__main__":
