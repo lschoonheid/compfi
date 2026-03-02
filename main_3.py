@@ -23,8 +23,8 @@ plt.rcParams.update(
     }
 )
 
-DEFAULT_PLOT_DIR = "plots/part3"
-DEFAULT_RESULTS_DIR = "results/part3"
+DEFAULT_PLOT_DIR = "results/Part3"
+DEFAULT_RESULTS_DIR = "results/Part3"
 DATA_DIR = "data"
 
 
@@ -151,6 +151,72 @@ def compute_delta_V(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+# ─── Step 3: Underlying SPX merge and one-day changes ────────────────────────
+
+
+def load_spx_and_merge(df: pd.DataFrame, plot_dir: str) -> pd.DataFrame:
+    """
+    Download SPX close series from Stooq for 2023-02-01 to 2023-03-02
+    (one extra day needed to compute Delta_S on 2023-02-28).
+    Compute Delta_S_t = S_{t+1} - S_t and merge into option panel by date.
+    """
+    # Download SPX
+    start = "2023-02-01"
+    end = "2023-03-02"  # one extra day after 2023-02-28
+    d1 = pd.Timestamp(start).strftime("%Y%m%d")
+    d2 = pd.Timestamp(end).strftime("%Y%m%d")
+    url = f"https://stooq.com/q/d/l/?s=^spx&d1={d1}&d2={d2}&i=d"
+
+    spx = pd.read_csv(url, parse_dates=["Date"]).sort_values("Date")
+    spx = spx.set_index("Date")[["Close"]].rename(columns={"Close": "S"})
+    spx["delta_S"] = spx["S"].diff().shift(-1)  # Delta_S_t = S_{t+1} - S_t
+    spx = spx.dropna(subset=["delta_S"])
+
+    print(f"\n--- Step 3 Report ---")
+    print(f"SPX trading days loaded: {len(spx)}")
+    print(f"\nSummary statistics — S_t:")
+    print(spx["S"].describe().round(2))
+    print(f"\nSummary statistics — Delta_S_t:")
+    print(spx["delta_S"].describe().round(4))
+
+    # Merge into option panel by date
+    df = df.merge(spx, left_on="date", right_index=True, how="left")
+
+    # Coverage check
+    matched = df["S"].notna().mean()
+    print(f"\nMerge coverage (option rows with valid S and Delta_S): {matched:.2%}")
+    n_missing = df["S"].isna().sum()
+    if n_missing > 0:
+        print(f"WARNING: {n_missing} rows did not match to SPX data")
+
+    # ── Plots ─────────────────────────────────────────────────────────────────
+    os.makedirs(plot_dir, exist_ok=True)
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
+
+    ax1.plot(spx.index, spx["S"], color="steelblue", linewidth=1.2)
+    ax1.set_title("SPX Close Price $S_t$ — February 2023")
+    ax1.set_ylabel("Index Points")
+    ax1.grid(alpha=0.4)
+
+    colors = ["green" if x >= 0 else "red" for x in spx["delta_S"]]
+    ax2.bar(spx.index, spx["delta_S"], color=colors, alpha=0.8, width=0.6)
+    ax2.axhline(0, color="black", linewidth=0.7)
+    ax2.set_title(r"SPX Daily Change $\Delta S_t = S_{t+1} - S_t$")
+    ax2.set_ylabel("Index Points")
+    ax2.grid(alpha=0.4)
+
+    fig.suptitle(
+        "SPX Underlying Series — February 2023", fontsize=14, fontweight="bold"
+    )
+    fig.tight_layout()
+    fig.savefig(f"{plot_dir}/spx_series.png", bbox_inches="tight")
+    plt.close(fig)
+    print("SPX plot saved.")
+
+    return df
+
+
 # ─── Entrypoint ───────────────────────────────────────────────────────────────
 
 
@@ -163,6 +229,8 @@ def main():
     print(df.head())
     # Step 2
     df = compute_delta_V(df)
+    # Step 3
+    df = load_spx_and_merge(df, DEFAULT_PLOT_DIR)
 
 
 if __name__ == "__main__":
