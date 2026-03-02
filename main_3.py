@@ -111,6 +111,46 @@ def load_and_clean_options(path: str) -> pd.DataFrame:
     return df
 
 
+# ─── Step 2: Contract time series and one-day option changes ─────────────────
+
+
+def compute_delta_V(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    For each contract (identified by symbol), compute one-day changes:
+        Delta_V_t = V_{t+1} - V_t
+    Keep only observations for which both V_t and V_{t+1} exist.
+    """
+    # Sort by contract and date to ensure correct diff
+    df = df.sort_values(["symbol", "date"]).copy()
+
+    # Within each contract, compute next-day V and next-day date
+    df["V_next"] = df.groupby("symbol")["V"].shift(-1)
+    df["date_next"] = df.groupby("symbol")["date"].shift(-1)
+
+    # Delta_V is valid only when the next observation is exactly 1 trading day later
+    # We verify continuity: date_next must be the immediate next trading date
+    trading_dates = sorted(df["date"].unique())
+    next_date_map = {d: trading_dates[i + 1] for i, d in enumerate(trading_dates[:-1])}
+
+    df["expected_next"] = df["date"].map(next_date_map)
+    df["delta_V"] = df["V_next"] - df["V"]
+
+    # Keep only rows where next observation is the consecutive trading day
+    df = df[df["date_next"] == df["expected_next"]].copy()
+    df = df.drop(columns=["V_next", "date_next", "expected_next"])
+
+    n_contracts = df["symbol"].nunique()
+    print(f"\n--- Step 2 Report ---")
+    print(f"Rows with valid delta_V:  {len(df)}")
+    print(f"Unique contracts retained: {n_contracts}")
+    print(f"\nSummary statistics — V_t:")
+    print(df["V"].describe().round(4))
+    print(f"\nSummary statistics — delta_V:")
+    print(df["delta_V"].describe().round(4))
+
+    return df
+
+
 # ─── Entrypoint ───────────────────────────────────────────────────────────────
 
 
@@ -121,6 +161,8 @@ def main():
     # Step 1
     df = load_and_clean_options(f"{DATA_DIR}/option20230201_20230228.csv")
     print(df.head())
+    # Step 2
+    df = compute_delta_V(df)
 
 
 if __name__ == "__main__":
