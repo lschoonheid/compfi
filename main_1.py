@@ -625,7 +625,7 @@ def _plot_regression_data(
     ticker: str,
     plot_dir: str,
 ) -> None:
-    """Stacked time-series panels: SPX log returns, VIX changes, lagged realized vol."""
+    """Stacked time-series panels: SPX log returns, VIX changes, contemporaneous Δσ_t."""
     fig, (ax_ret, ax_vix, ax_vol) = plt.subplots(3, 1, figsize=(14, 10), sharex=True)
 
     returns = reg_data["spx_returns"]
@@ -743,10 +743,7 @@ def compute_regression_data(
     end_date: str,
     realized_vs_vix: pd.DataFrame,
 ) -> pd.DataFrame:
-    """
-    Build regression dataset: spx_returns, vix_changes, realized_vol_lagged.
-    Lagged 5-day rolling |r_t| shifted by 1 day to avoid look-ahead bias.
-    """
+    """Build regression dataset: spx_returns, vix_changes, realized_vol_changes."""
     spx = fetch_spx_close(start_date, end_date)
     spx_returns = np.log(spx["Close"] / spx["Close"].shift(1)).rename("spx_returns")
 
@@ -776,7 +773,7 @@ def compute_regression_data(
 
 
 def run_regressions(reg_data: pd.DataFrame) -> None:
-    """OLS: (1) SPX ~ VIX changes, (2) SPX ~ lagged realized vol."""
+    """OLS: (1) SPX ~ VIX changes, (2) SPX ~ contemporaneous Δσ (Garman-Klass)."""
     print("\n--- Regression 1: SPX Returns ~ VIX Changes ---")
     model1 = smf.ols("spx_returns ~ vix_changes", data=reg_data).fit()
     print(model1.summary())
@@ -790,7 +787,7 @@ def plot_regressions(
     reg_data: pd.DataFrame,
     plot_dir: str,
 ) -> None:
-    """Two-panel scatter + OLS line: SPX returns vs VIX changes and vs lagged realized vol."""
+    """Two-panel scatter + OLS line: SPX returns vs VIX changes and vs contemporaneous Δσ."""
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
 
     for ax, xcol, xlabel in [
